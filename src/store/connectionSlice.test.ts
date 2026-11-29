@@ -99,6 +99,30 @@ describe('connection slice — lobby roster', () => {
     expect(s.status).toBe('awaitingSas');
   });
 
+  it('roomReady from awaitingSas clears the per-pair fields exactly as returnToLobby does', () => {
+    // `awaitingSas → awaitingPeer` is legal, so roomReady can arrive with the SAS on screen (a pairing
+    // given up, the room or the invite waiting again): the words, the role, the path verdict and the
+    // peer of that pairing must not survive into the wait.
+    let s = reducer(undefined, connectionActions.createStarted({ method: 'room' }));
+    s = reducer(s, connectionActions.roomReady({ room: '1234', credential: null }));
+    s = reducer(s, connectionActions.pairingStarted({ peerId: 'zeta-owl' }));
+    s = reducer(s, connectionActions.sasRoleResolved({ role: 'reader' }));
+    s = reducer(s, connectionActions.sasReady({ sas: 'alpha bravo charlie' }));
+    s = reducer(s, connectionActions.pathSettled({ verdict: 'mismatch' }));
+    s = reducer(s, connectionActions.peerAskedRelay());
+    expect(s.status).toBe('awaitingSas');
+    s = reducer(s, connectionActions.roomReady({ room: '1234', credential: null }));
+    expect(s).toMatchObject({
+      status: 'awaitingPeer',
+      sas: null,
+      sasRole: null,
+      pathCheck: null,
+      peerAsksRelay: false,
+      peerId: null,
+      room: '1234',
+    });
+  });
+
   it('reset clears the roster and the notice', () => {
     let s = reducer(undefined, connectionActions.rosterSet([peer('a')]));
     s = reducer(s, connectionActions.lobbyNotice({ kind: 'busy', peerId: 'a' }));

@@ -188,7 +188,13 @@ const slice = createSlice({
       state.status = 'awaitingPeer';
       state.room = action.payload.room;
       state.credential = action.payload.credential;
-      state.peerAsksRelay = false; // nobody is engaged: the notice was an earlier peer's
+      // Nobody is engaged: what belonged to the last pairing goes, as in returnToLobby — the SAS words
+      // above all, since `awaitingSas → awaitingPeer` is a legal way here too.
+      state.sas = null;
+      state.sasRole = null;
+      state.pathCheck = null;
+      state.peerAsksRelay = false;
+      state.peerId = null;
     },
     joinStarted(state, action: PayloadAction<{ method: ConnectionMethod; room: string }>) {
       if (!canGo(state.status, 'joining')) return warnIllegal(state.status, 'joining');

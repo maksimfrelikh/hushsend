@@ -400,6 +400,26 @@ describe('a failed attempt is counted once and leaves nothing to the next', () =
     expect(w.store.getState().dev.pairingAttempts).toBe(1);
   });
 
+  it('invite: a mismatch, then the channel closing inside the teardown, counts ONE attempt', async () => {
+    // The window the invite's own guard (`attemptResolved`) exists for: between the first failure and
+    // `engaged = false` the attempt's channel is closed, and a transport that reports that close at
+    // once re-enters the failure path with the attempt still engaged. Here the mock's close does so —
+    // through the controller's own handler, which passes because `this.peer` is still that channel.
+    const a = await made();
+    const b = await joinByWord(a, /* wrong */ true);
+    const ch = pc(a);
+    const close = ch.close.bind(ch);
+    ch.close = () => {
+      ch.handlers.onClose('data channel closed');
+      close();
+    };
+    await openChannel(a, b);
+    await settle(1_000);
+    expect(attempts(a)).toBe(1);
+    expect(a.calls.attemptFailed).toBe(1);
+    expect(codes(a).state).toBe('ready'); // and it waits again, below the cap
+  });
+
   it('words creator: a path-attest slipped in by a failing joiner does not reach the next pairing', async () => {
     const w = side();
     void w.sc.createWordsSession();
