@@ -4,11 +4,12 @@ import { utf8ToBytes } from '@noble/hashes/utils.js';
 import type { AppDispatch } from '../store';
 import { connectionActions } from '../store/connectionSlice';
 import { devActions } from '../store/devSlice';
+import { inviteActions } from '../store/inviteSlice';
 import { transferActions } from '../store/transferSlice';
 import { SignalingClient } from './signaling/SignalingClient';
 import { PeerConnection } from './webrtc/PeerConnection';
 import { webrtcAvailable, WEBRTC_UNAVAILABLE_REASON } from './webrtc/available';
-import { generateWords, splitWords } from './words/words';
+import { generateWords, splitWords, WORDLIST } from './words/words';
 import { init as cpaceInit, finish as cpaceFinish, type CPaceState } from './crypto/cpace';
 import {
   makeConfirmation,
@@ -36,7 +37,7 @@ import {
   type PrivacyMode,
   type TurnCredentials,
 } from './iceServers';
-import type { PeerInfo } from '../types/protocol';
+import type { InviteVia, PeerInfo } from '../types/protocol';
 import {
   generateNonce,
   sasCommit,
@@ -541,7 +542,7 @@ function gateDelayMs(): number {
  * the real check against two local servers that answer one socket with two different ports — a
  * symmetric NAT cannot be had on demand (tests/e2e/nat-check.spec.ts).
  */
-function natCheckUrlsForSession(): string[] {
+export function natCheckUrlsForSession(): string[] {
   if (import.meta.env.DEV) {
     try {
       const q = new URLSearchParams(window.location.search).get('natCheck');
@@ -698,7 +699,21 @@ const RELAY_RETRY_NO_SHOW_REASON = 'the peer did not join the retry';
  * (docs/history/ux-fixes.md, copy nits). A STABLE marker for FailedScreen, which checks `nobody joined`
  * BEFORE its generic not-found/expired match.
  */
-const WAIT_EXPIRED_REASON = 'nobody joined before the code expired';
+export const WAIT_EXPIRED_REASON = 'nobody joined before the code expired';
+
+/**
+ * The failure reason when an invite ran out of attempts (README § Invite — one link and one set of
+ * words for one receiver): the same marker the words creator ends on at its cap, so the failure screen
+ * says the same thing.
+ */
+export const ATTEMPTS_REASON = 'attempts';
+
+/**
+ * The signaling server answered an invite create with something that is not a word of the list — a
+ * server from before invites treats the unknown `codeType` as the 4-digit room and answers with its
+ * code. Failing closed at once: the client never sits in a room whose shape it did not ask for.
+ */
+export const INVITE_UNSUPPORTED_REASON = 'the signaling server does not support invites';
 
 /**
  * Failure-reason prefix when an AUTHENTICATED channel dies (a tab closed, a network dropped — on
@@ -760,6 +775,76 @@ function newReconnectState(pairingId: Uint8Array): ReconnectState {
     waitTimer: null,
     waitUntil: 0,
   };
+}
+
+/**
+ * The invite (README § Invite — one link and one set of words for one receiver): ONE 1:1 room under two
+ * names, the client's own token and a word the server allocates, reachable by the link and by the
+ * five words. Both secrets are made at create and held here in reserve; at the start of each attempt
+ * the name the newcomer used (`via`) picks exactly one of them into the working fields — `prs` as for a
+ * words creator, `linkSecret` as for a link creator — and the existing words or link path runs it. The
+ * other one never enters an attempt. Lives ONLY in the core.
+ */
+interface InviteReserve {
+  /** the link secret S and its encoded form (the link's fragment) */
+  linkSecret: Uint8Array;
+  linkSecretEncoded: string;
+  /** the four secret words and the CPace password made of them */
+  secretWords: string[];
+  prs: Uint8Array;
+  /** the token the client took — the room's link name */
+  token: string;
+  /** the word the server allocated — the room's spoken name; null until `welcome` */
+  word: string | null;
+  /** an attempt is under way: the working fields hold the secret `via` picked */
+  engaged: boolean;
+}
+
+/**
+ * Synchronous hooks for the coordinator that holds several controllers (core/invite/InviteCoordinator.ts).
+ * Called in the controller's own stack, so whatever the coordinator does in them happens before the
+ * controller's next step. A controller made without them behaves as it always has.
+ */
+export interface SessionHooks {
+  /**
+   * A pairing is about to begin. The invite asks with the name the newcomer used and the room +
+   * credential its session would show (for the coordinator to project); the room lobby asks on an
+   * inbound `pair-request` (`via` null). `false` refuses: the invite lets the newcomer go, the lobby
+   * answers `busy`.
+   */
+  onEngage?(info: { via: InviteVia | null; room?: string; credential?: string[] | null }): boolean;
+  /** The pairing authenticated — called just before this side closes its own signaling socket. */
+  onEstablished?(): void;
+  /** An invite attempt failed and the invite is waiting again with the same codes (not terminal). */
+  onAttemptFailed?(): void;
+  /** The session failed (`fail()`), with the close code if the server closed the socket. */
+  onFailed?(reason: string, closeCode: number | null): void;
+  /** "Start over" on a pairing that came from an invite: the coordinator makes a new invite. */
+  onStartOver?(): void;
+}
+
+/** One identity for every controller of a page, so two of them never generate it in parallel. */
+export class SharedIdentity {
+  private promise: Promise<IdentityKey> | null = null;
+  constructor(private readonly keystore: Keystore) {}
+  get(): Promise<IdentityKey> {
+    if (!this.promise) this.promise = getOrCreateIdentity(this.keystore);
+    return this.promise;
+  }
+  clear(): void {
+    this.promise = null;
+  }
+}
+
+export interface SessionOptions {
+  hooks?: SessionHooks;
+  /** Run the page's one-time work (identity, STUN cross-check, the storage sweeps) in the constructor.
+   *  Default true; the coordinator turns it off and runs it once (runPageEffects). */
+  pageEffects?: boolean;
+  /** Start the network check with a session's socket in Max privacy. Default true; off for the
+   *  coordinator's waiting controllers, whose check it runs once per generation of codes. */
+  natCheck?: boolean;
+  identity?: SharedIdentity;
 }
 
 /**
@@ -827,7 +912,20 @@ export class SessionController {
   private isCreator = false;
   /** Which rendezvous+auth method this session is running. Drives the welcome/peer-joined
    *  branch and which key-confirmation onChannelOpen runs. */
-  private method: 'room' | 'words' | 'link' | 'qr' | 'reconnect' | null = null;
+  private method: 'room' | 'words' | 'link' | 'qr' | 'reconnect' | 'invite' | null = null;
+
+  // --- the invite (README § Invite — one link and one set of words for one receiver). Its own method
+  //     only while it waits: an attempt runs as `words` or `link`, with `invite` still set. ---
+  /** The two secrets in reserve. Non-null iff this session is an invite. */
+  private invite: InviteReserve | null = null;
+  /** This session began as an invite — kept through "Retry with relay", so that "Start over" makes a
+   *  new invite, not a plain link or words. */
+  private inviteOrigin = false;
+  /** The close code of the socket the server just closed, for onFailed. */
+  private lastCloseCode: number | null = null;
+  private readonly hooks: SessionHooks;
+  private readonly natCheckEnabled: boolean;
+  private readonly sharedIdentity: SharedIdentity | null;
 
   // --- link / qr method (step 5b) — high-entropy URL-fragment secret, NO PAKE, NO SAS.
   //     Rendezvous is a server-allocated 128-bit TOKEN (codeType=token), NOT the 4-digit room —
@@ -987,8 +1085,22 @@ export class SessionController {
   /** A received file a HIDDEN page held back instead of downloading — see handOff. */
   private pendingSave: Handoff | null = null;
 
-  constructor(private readonly dispatch: AppDispatch) {
+  constructor(
+    private readonly dispatch: AppDispatch,
+    options: SessionOptions = {},
+  ) {
     this.signalingUrl = resolveSignalingUrl();
+    this.hooks = options.hooks ?? {};
+    this.natCheckEnabled = options.natCheck ?? true;
+    this.sharedIdentity = options.identity ?? null;
+    if (options.pageEffects ?? true) this.runPageEffects();
+  }
+
+  /**
+   * The page's one-time work — not a session's. A page that holds several controllers runs it once
+   * (InviteCoordinator.boot), not once per controller.
+   */
+  runPageEffects(): void {
     // Load (or generate) our long-term identity eagerly so the harness can show it at idle and
     // it's ready by the time a connection reaches `connected`. Non-fatal if the keystore is
     // unavailable (e.g. no IndexedDB) — enrollment just won't run.
@@ -1027,12 +1139,13 @@ export class SessionController {
     this.turnCreds = null;
     this.turnFetch = null;
     this.signalingGone = null;
+    this.lastCloseCode = null;
     this.startNatCheck();
     // Each handler answers only while its socket is still THIS session's: the controller outlives its
     // sessions, and a frame from a socket it has let go must not land in the next one.
     const client: SignalingClient = new SignalingClient(this.signalingUrl, {
       onWelcome: (selfId, room, peers) => this.signaling === client && this.onWelcome(selfId, room, peers),
-      onPeerJoined: (peer) => this.signaling === client && this.onPeerJoined(peer),
+      onPeerJoined: (peer, via) => this.signaling === client && this.onPeerJoined(peer, via),
       onPeerLeft: (peerId) => this.signaling === client && this.onPeerLeft(peerId),
       onSignal: (from, data) => this.signaling === client && this.onSignal(from, data),
       onRoomClosed: (reason) => this.signaling === client && this.onRoomClosed(reason),
@@ -1050,7 +1163,7 @@ export class SessionController {
    * its relay covers the case the check is about.
    */
   private startNatCheck(): void {
-    if (this.natCheckStarted || this.privacyMode !== 'max') return;
+    if (!this.natCheckEnabled || this.natCheckStarted || this.privacyMode !== 'max') return;
     const urls = natCheckUrlsForSession();
     if (urls.length < 2) return;
     this.natCheckStarted = true;
@@ -1083,6 +1196,10 @@ export class SessionController {
       // already here → pair; otherwise wait for its tap (→ awaitingPeer, the RelayWaitScreen).
       if (peers.length > 0) this.beginPairing(peers[0].id);
       else this.dispatch(connectionActions.roomReady({ room: '', credential: null }));
+      return;
+    }
+    if (this.method === 'invite') {
+      this.onInviteWelcome(room);
       return;
     }
     if (this.isCreator) {
@@ -1124,12 +1241,16 @@ export class SessionController {
     // else (joined an existing-but-empty word room): stay put; we'll begin pairing on peer-joined.
   }
 
-  private onPeerJoined(peer: PeerInfo): void {
+  private onPeerJoined(peer: PeerInfo, via?: InviteVia): void {
     // Always reflect the newcomer in the roster (every method seeds it; only the lobby renders it).
     this.dispatch(connectionActions.rosterAdd(peer));
     if (this.ended) return;
     if (this.isLobby()) return; // lobby: pairing starts on a human pick, not on a join — just roster
     if (this.peer || this.role) return; // 1:1 auto-pair: already engaged with a peer
+    if (this.method === 'invite') {
+      this.onInviteArrival(peer.id, via);
+      return;
+    }
     // A newcomer arrived while we were in the room. Both ids are known now → beginPairing.
     this.beginPairing(peer.id);
   }
@@ -1191,8 +1312,11 @@ export class SessionController {
    */
   private onPairRequest(from: string): void {
     if (this.peerId === from) return; // already engaged with this peer (glare/duplicate) — ignore
-    if (this.peerId || this.peer) {
-      this.sendLobby(from, { kind: 'busy' }); // busy with someone else → clear reject
+    // Busy with someone else → clear reject. That includes a lobby the coordinator holds paused while
+    // this page's invite runs an attempt: nothing here is engaged, so without asking it this side
+    // would start a second pairing of its own.
+    if (this.peerId || this.peer || this.hooks.onEngage?.({ via: null }) === false) {
+      this.sendLobby(from, { kind: 'busy' });
       return;
     }
     const role = pairingRoleFor(this.selfId, from);
@@ -1857,6 +1981,10 @@ export class SessionController {
       this.fail(new Error('words session has no password'));
       return;
     }
+    if (!this.holdsExactlyOneSecret()) {
+      this.onWordsPairingFailure('CPace: this attempt holds more than one secret — refusing');
+      return;
+    }
     try {
       const sid = crypto.getRandomValues(new Uint8Array(CPACE_SID_BYTES));
       const { state, msg } = cpaceInit(this.prs, sid, { role: 'initiator' });
@@ -1882,6 +2010,7 @@ export class SessionController {
       const peerMsg = hexToBytes(frame.msg);
       if (this.role === 'responder') {
         if (this.cpaceState) return; // already responded once
+        if (!this.holdsExactlyOneSecret()) throw new Error('CPace: this attempt holds more than one secret — refusing');
         if (!frame.sid) throw new Error('CPace: responder received no sid from the initiator');
         const sid = hexToBytes(frame.sid);
         const { state, msg } = cpaceInit(this.prs, sid, { role: 'responder' });
@@ -1963,6 +2092,19 @@ export class SessionController {
     this.fail(new Error('no authentication path for this session — refusing to connect'));
   }
 
+  /**
+   * Exactly one of the two 1:1 secrets is in the working fields of this attempt: the words' (the
+   * password, or the CPace key made of it) or the link secret. Each path holds only its own; an
+   * invite holds both, in reserve, and `via` puts one of them to work (onInviteArrival). Should both
+   * ever be there, confirmSecret and confirmDomain would pick between them by precedence, not by the
+   * path the attempt is on — so an attempt that holds both, or neither, fails instead.
+   */
+  private holdsExactlyOneSecret(): boolean {
+    const words = this.prs !== null || this.sessionKey !== null;
+    const link = this.linkSecret !== null;
+    return words !== link;
+  }
+
   /** The shared secret the key-confirmation MACs the DTLS fingerprints under: the CPace ISK for
    *  words, or the URL-fragment secret S for link/qr. Null off both confirmation paths. */
   private confirmSecret(): Uint8Array | null {
@@ -1985,6 +2127,10 @@ export class SessionController {
    * Shared by the words (CPace ISK) and link/qr (URL-fragment S) paths.
    */
   private runKeyConfirmation(local: string | null, remote: string | null): void {
+    if (!this.holdsExactlyOneSecret()) {
+      this.onConfirmFailure('key-confirmation: this attempt does not hold exactly one secret — refusing');
+      return;
+    }
     const secret = this.confirmSecret();
     if (!secret || !this.role || !local || !remote) {
       this.onConfirmFailure('key-confirmation: missing session key or DTLS fingerprints');
@@ -2027,6 +2173,7 @@ export class SessionController {
       this.dispatch(connectionActions.connectionEstablished());
       this.startPathAttestation(); // observe WHO is on the path — ADVISORY, gates nothing (core/pathAttest.ts)
       this.startEnrollment(); // TOFU enrollment over the now-authenticated channel (does NOT gate)
+      this.hooks.onEstablished?.(); // the coordinator closes this page's other waits in this same call
       this.closeSignalingAfterConnect(); // 1:1: the signaling socket has no further job — close it
     } else {
       this.onConfirmFailure(
@@ -2095,6 +2242,10 @@ export class SessionController {
    *  and the link is single-use so there is no retry. Guarded one-shot so a mismatch and the
    *  ensuing channel-close don't double-fire. No-op off the link/qr methods. */
   private failLink(reason: string): void {
+    if (this.invite?.engaged) {
+      this.onInviteAttemptFailure(reason); // an invite waits again, like a words creator
+      return;
+    }
     if ((this.method !== 'link' && this.method !== 'qr') || this.linkSettled) return;
     this.linkSettled = true;
     this.peer?.close();
@@ -2116,8 +2267,13 @@ export class SessionController {
    * Joiner (B): a single shot — leave the room (free A's slot) and fail.
    */
   private onWordsPairingFailure(reason: string): void {
+    if (this.invite?.engaged) {
+      this.onInviteAttemptFailure(reason); // one counter for the invite, whichever name was used
+      return;
+    }
     if (this.method !== 'words' || this.attemptResolved) return;
     this.attemptResolved = true;
+    const peerId = this.peerId;
     this.teardownPeerOnly(); // close the channel — NO file byte ever crossed (not yet connected)
 
     if (!this.isCreator || this.relayRetry?.active) {
@@ -2132,9 +2288,12 @@ export class SessionController {
     this.dispatch(devActions.setPairingAttempts({ attempts: this.attemptCount, max: maxPairingAttempts() }));
     if (this.attemptCount >= maxPairingAttempts()) {
       this.signaling?.destroyRoom(); // invalidate the rendezvous: free the word, evict the joiner
-      this.fail(new Error('attempts'));
+      this.fail(new Error(ATTEMPTS_REASON));
       return;
     }
+    // The seat is ours to free: a joiner that failed and keeps its socket open would otherwise hold
+    // the 1:1 room until the TTL, and nobody else could make the next attempt.
+    if (peerId) this.signaling?.kick(peerId);
     if (this.signalingGone) {
       // The socket went while this attempt no longer needed it. The next joiner would: nobody can
       // arrive in a room this side is no longer in, and no expiry would ever end the wait.
@@ -2220,7 +2379,7 @@ export class SessionController {
       }
       return;
     }
-    if (this.method !== 'words') return;
+    if (this.method !== 'words' && !this.invite) return;
     if (this.established) {
       // Pairing already succeeded — the TTL only freed the rendezvous word + closed signaling;
       // the authenticated P2P channel (and any transfer on it) keeps running untouched.
@@ -2593,6 +2752,7 @@ export class SessionController {
     // (e.g. 4009 "room not found", 4002 "room full"). A session that already failed has nothing
     // left for it to end.
     if (this.established || this.ended) return;
+    this.lastCloseCode = code;
     if (this.relayRetry?.active && !this.peerId) {
       this.failRelayRetryNoShow(); // the retry rendezvous went away while we waited alone in it
       return;
@@ -2664,6 +2824,7 @@ export class SessionController {
     this.clearReconnectWait();
     this.clearRelayRetryWait();
     this.dispatch(connectionActions.failed({ reason }));
+    this.hooks.onFailed?.(reason, this.lastCloseCode);
   }
 
   // ===========================================================================
@@ -2788,6 +2949,201 @@ export class SessionController {
     } catch (err) {
       this.failSession(epoch, err);
     }
+  }
+
+  // ===========================================================================
+  // The invite (README § Invite — one link and one set of words for one receiver). ONE strictly 1:1
+  // room under two names: a token the client takes (the link's name) and a word the server allocates
+  // (the spoken name). Both secrets are made here — the link secret S and the four secret words — and
+  // stay in reserve. The server tells the creator which name each newcomer used (`via`, a hint from an
+  // untrusted server), and that picks exactly one secret into the working fields: the words path (CPace
+  // + key-confirmation) or the link path (key-confirmation over S) then runs unchanged. A lie about
+  // `via` can only fail the attempt — the other side holds the other secret, under another domain —
+  // and every failure through either name counts against ONE cap, MAX_PAIRING_ATTEMPTS, as the words
+  // creator's does. After a failed attempt the creator frees the seat (`kick`) and waits again with
+  // the same codes; at the cap it destroys the room.
+  // ===========================================================================
+
+  /**
+   * Make an invite: both secrets, the token, and the room under both names. On `welcome` the server's
+   * word arrives (onInviteWelcome) and the codes are projected — into the invite slice, not the
+   * connection: an invite is a wait the coordinator holds beside the 4-digit room, and only an attempt
+   * through it reaches `connection` (hooks.onEngage).
+   */
+  async createInviteSession(): Promise<void> {
+    const epoch = this.epoch;
+    this.dispatch(inviteActions.pairCreating());
+    this.isCreator = true;
+    this.method = 'invite';
+    this.inviteOrigin = true;
+    this.attemptCount = 0;
+    this.dispatch(devActions.setPairingAttempts({ attempts: 0, max: maxPairingAttempts() }));
+    const link = generateLinkSecret();
+    const secretWords = splitWords(generateWords()).secret;
+    const token = generateRendezvousToken();
+    this.invite = {
+      linkSecret: link.bytes,
+      linkSecretEncoded: link.encoded,
+      secretWords,
+      prs: prsFromSecretWords(secretWords),
+      token,
+      word: null,
+      engaged: false,
+    };
+    try {
+      this.openSignaling();
+      await this.signaling!.connect({ create: true, codeType: 'invite', room: token });
+    } catch (err) {
+      this.failSession(epoch, err);
+    }
+  }
+
+  /**
+   * The server allocated the invite's word. A server from before invites answers the unknown
+   * `codeType` with a 4-digit room instead: anything that is not a word of the list fails closed, the
+   * socket closed at once — this side does not sit in a room it did not ask for.
+   */
+  private onInviteWelcome(room: string): void {
+    const invite = this.invite;
+    if (!invite) return;
+    if (!WORDLIST.includes(room)) {
+      this.dispatch(devActions.appendLog(`invite: the server answered with "${room}", not a word — refusing`));
+      this.signaling?.destroyRoom();
+      this.signaling?.close();
+      this.fail(new Error(INVITE_UNSUPPORTED_REASON));
+      return;
+    }
+    invite.word = room;
+    this.rendezvous = room;
+    this.waitingInRoom = true;
+    this.dispatch(inviteActions.pairReady({ link: this.inviteLink(invite), words: [room, ...invite.secretWords] }));
+  }
+
+  private inviteLink(invite: InviteReserve): string {
+    const origin = (typeof window !== 'undefined' && window.location?.origin) || '';
+    return buildLinkUrl(origin, invite.token, invite.linkSecretEncoded);
+  }
+
+  /**
+   * Someone came into the invite room. The name it used picks the path; no name, or one this client
+   * does not know, is refused and COUNTED — the attempt cap is per invite, and a server that withholds
+   * `via` must not get attempts for free.
+   */
+  private onInviteArrival(peerId: string, via: InviteVia | undefined): void {
+    const invite = this.invite;
+    if (!invite || invite.engaged || invite.word === null) return;
+    if (via !== 'word' && via !== 'token') {
+      this.dispatch(devActions.appendLog('invite: a newcomer without a known name (via) — refused, counted'));
+      this.countInviteFailure(peerId);
+      return;
+    }
+    const credential = via === 'word' ? [invite.word, ...invite.secretWords] : [this.inviteLink(invite)];
+    const room = via === 'word' ? invite.word : invite.token;
+    if (this.hooks.onEngage?.({ via, room, credential }) === false) {
+      this.signaling?.kick(peerId);
+      return;
+    }
+    invite.engaged = true;
+    this.attemptResolved = false;
+    this.linkSettled = false;
+    if (via === 'word') {
+      // As a words creator: CPace over the four words. The link secret stays in reserve.
+      this.method = 'words';
+      this.prs = invite.prs;
+      this.pendingSecretWords = invite.secretWords;
+      this.linkSecret = null;
+      this.linkSecretEncoded = null;
+    } else {
+      // As a link creator: key-confirmation over S. The words stay in reserve.
+      this.method = 'link';
+      this.linkSecret = invite.linkSecret;
+      this.linkSecretEncoded = invite.linkSecretEncoded;
+      this.prs = null;
+      this.pendingSecretWords = null;
+    }
+    this.rendezvous = room;
+    this.dispatch(devActions.appendLog(`invite: a newcomer by the ${via} — pairing on that secret alone`));
+    this.beginPairing(peerId);
+  }
+
+  /**
+   * An attempt through the invite failed, by whichever name: tear the attempt down, put the working
+   * secret back in reserve, count it, and — below the cap — wait again with the same codes. One-shot
+   * per attempt (the words and link teardown paths both land here, and a mismatch is followed by the
+   * channel closing).
+   */
+  private onInviteAttemptFailure(reason: string): void {
+    const invite = this.invite;
+    if (!invite?.engaged || this.attemptResolved) return;
+    this.attemptResolved = true;
+    this.linkSettled = true;
+    const peerId = this.peerId;
+    this.teardownPeerOnly();
+    invite.engaged = false;
+    this.method = 'invite';
+    this.prs = null;
+    this.linkSecret = null;
+    this.linkSecretEncoded = null;
+    this.pendingSecretWords = null;
+    this.rendezvous = invite.word;
+    this.dispatch(devActions.appendLog(`invite: attempt failed — ${reason}`));
+    if (this.countInviteFailure(peerId)) return;
+    this.waitingInRoom = true;
+    this.hooks.onAttemptFailed?.();
+  }
+
+  /** Free the seat and count one failed attempt. True when that ended the invite. */
+  private countInviteFailure(peerId: string | null): boolean {
+    if (peerId) this.signaling?.kick(peerId);
+    this.attemptCount += 1;
+    this.dispatch(devActions.setPairingAttempts({ attempts: this.attemptCount, max: maxPairingAttempts() }));
+    if (this.attemptCount >= maxPairingAttempts()) {
+      // Both names go at once, and with them anyone in the room.
+      this.signaling?.destroyRoom();
+      this.signaling?.close();
+      this.fail(new Error(ATTEMPTS_REASON));
+      return true;
+    }
+    if (this.signalingGone) {
+      this.fail(new Error(this.signalingGone));
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * The user cancelled the attempt under way through the invite: it ends as a failed attempt — counted,
+   * like any other, since the other side may already have had its CPace run — and the invite waits
+   * again. A no-op off an invite attempt and once the pairing authenticated.
+   */
+  abandonAttempt(): void {
+    if (!this.invite?.engaged || this.established || this.ended) return;
+    this.onInviteAttemptFailure('cancelled on this side');
+  }
+
+  /**
+   * The user cancelled a pick in the room lobby: back to the lobby, the room and its roster kept — what
+   * a `busy` answer does, without the notice. A no-op off a lobby pairing.
+   */
+  abandonPairing(): void {
+    if (!this.isLobby() || !this.peerId || this.established || this.ended) return;
+    this.resetPairingToLobby();
+  }
+
+  /** Is an attempt through the invite under way (not yet authenticated)? */
+  inviteEngaged(): boolean {
+    return this.invite?.engaged === true && !this.established;
+  }
+
+  /**
+   * End this controller's session without a word to the store the caller does not want: the room is
+   * destroyed BEFORE the socket closes (a plain close frees an invite's names only when the server has
+   * seen it — a new invite under the same token could still be refused), then everything is let go.
+   * The coordinator mutes what the dispose projects.
+   */
+  closeQuietly(): void {
+    if (this.isCreator && !this.inviteOrigin) this.signaling?.destroyRoom(); // an invite's: in dispose
+    this.dispose();
   }
 
   // ===========================================================================
@@ -3308,6 +3664,7 @@ export class SessionController {
     this.dispatch(connectionActions.connectionEstablished());
     this.startPathAttestation(); // observe WHO is on the path — ADVISORY, gates nothing (core/pathAttest.ts)
     this.startEnrollment(); // TOFU enrollment over the now-authenticated channel (does NOT gate)
+    this.hooks.onEstablished?.();
     this.closeSignalingAfterConnect(); // per-pair: close our own signaling socket (server learns no duration)
   }
 
@@ -3622,6 +3979,7 @@ export class SessionController {
     this.startPathAttestation(); // observe WHO is on the path — ADVISORY, gates nothing (core/pathAttest.ts)
     // Same privacy step as every other method: signaling is done here (ICE/SDP exchanged, the
     // re-auth rode the DataChannel), so drop the socket rather than let the server watch the session.
+    this.hooks.onEstablished?.();
     this.closeSignalingAfterConnect();
   }
 
@@ -3655,6 +4013,7 @@ export class SessionController {
 
   /** Load (or generate) our long-term identity once; memoized across sessions. */
   private ensureIdentity(): Promise<IdentityKey> {
+    if (this.sharedIdentity) return this.sharedIdentity.get();
     if (!this.identityPromise) this.identityPromise = getOrCreateIdentity(this.keystore);
     return this.identityPromise;
   }
@@ -3988,6 +4347,7 @@ export class SessionController {
   async resetIdentity(): Promise<void> {
     await this.keystore.clearAll();
     this.identityPromise = null;
+    this.sharedIdentity?.clear();
     this.pairingId = null;
     this.enrollInitiated = false;
     this.enrollPinned = false;
@@ -4036,7 +4396,7 @@ export class SessionController {
     if (this.peerId) this.signaling?.send(this.peerId, { kind: 'relay-retry' });
     const method = this.method;
     const token = retry.token;
-    if (!method) {
+    if (!method || method === 'invite') {
       await this.startOverWithRelay();
       return;
     }
@@ -4046,11 +4406,13 @@ export class SessionController {
       sessionKey: this.sessionKey,
       sas: this.sas !== null,
       pairingId: this.reconnect?.pairingId ?? null,
+      inviteOrigin: this.inviteOrigin,
     };
     this.dispose();
     const epoch = this.epoch;
     this.privacyMode = 'reliable';
     this.method = method;
+    this.inviteOrigin = keep.inviteOrigin; // only the secret of the path that failed came along
     this.isCreator = keep.isCreator; // what "start over" means for this side, should the retry fail
     this.linkSecret = keep.linkSecret;
     this.sessionKey = keep.sessionKey;
@@ -4084,10 +4446,13 @@ export class SessionController {
   async startOverWithRelay(): Promise<void> {
     const method = this.method;
     const creator = this.isCreator;
+    const invite = this.inviteOrigin && creator;
     const pairingIdHex = this.reconnect ? bytesToHex(this.reconnect.pairingId) : null;
     this.dispose();
     this.privacyMode = 'reliable';
-    if (pairingIdHex) await this.reconnectTo(pairingIdHex);
+    // An invite's creator starts over with a new invite, which the coordinator makes (both waits).
+    if (invite && this.hooks.onStartOver) this.hooks.onStartOver();
+    else if (pairingIdHex) await this.reconnectTo(pairingIdHex);
     else if (!creator) return;
     else if (method === 'words') await this.createWordsSession();
     else if (method === 'link' || method === 'qr') await this.createLinkSession(method);
@@ -4105,6 +4470,7 @@ export class SessionController {
    */
   closeOnPageHide(): void {
     this.peer?.close();
+    if (this.inviteOrigin && this.isCreator) this.signaling?.destroyRoom(); // both names, now
     this.signaling?.close();
   }
 
@@ -4118,6 +4484,9 @@ export class SessionController {
     this.planningOffer = false;
     this.dropPendingSave();
     this.peer?.close();
+    // An invite's names are freed by `destroy` at once, by a plain close only once the server has
+    // seen it — so the destroy goes first (README § Invite — one link and one set of words for one receiver).
+    if (this.inviteOrigin && this.isCreator) this.signaling?.destroyRoom();
     this.signaling?.close();
     this.peer = null;
     this.clearPendingPeerSignals();
@@ -4136,6 +4505,9 @@ export class SessionController {
     this.peerAsksRelay = false;
     this.natCheckStarted = false;
     this.natCheckRun += 1;
+    this.invite = null; // both reserved secrets go with the session
+    this.inviteOrigin = false;
+    this.lastCloseCode = null;
     // words-method state
     this.method = null;
     if (this.sas?.timer != null) clearTimeout(this.sas.timer); // disarm a pending SAS timeout

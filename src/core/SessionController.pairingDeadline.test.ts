@@ -55,7 +55,7 @@ function pairing(method: Method, { initiator, isCreator }: { initiator: boolean;
   internals.rendezvous = 'bathrobe';
   // pairingRoleFor: the lexicographically smaller id is the initiator.
   internals.selfId = initiator ? 'aaaa' : 'zzzz';
-  const signaling = { send: vi.fn(), close: vi.fn(), destroyRoom: vi.fn(), requestTurnCredentials: vi.fn() };
+  const signaling = { send: vi.fn(), close: vi.fn(), destroyRoom: vi.fn(), kick: vi.fn(), requestTurnCredentials: vi.fn() };
   internals.signaling = signaling;
   const actions = (): Action[] => (dispatch.mock.calls as Array<[Action]>).map(([a]) => a);
   const failures = (): string[] =>
@@ -105,6 +105,8 @@ describe('a 1:1 pairing that stalls before the DataChannel opens', () => {
     await vi.advanceTimersByTimeAsync(DEADLINE_MS);
     expect(p.failures()).toEqual([]);
     expect(p.actions().map((a) => a.type)).toContain('connection/roomReady');
+    // …and the seat of the joiner that stalled is freed by the creator, not left to the server's TTL.
+    expect(p.signaling.kick).toHaveBeenCalledWith('aaaa');
   });
 });
 

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { useStore } from 'react-redux';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
-import { createSessionController } from '../core/SessionController';
+import type { RootState } from '../store';
+import { createInviteCoordinator } from '../core/invite/InviteCoordinator';
 import { parseLink } from '../core/link/link';
 import { SessionProvider, useSession } from './SessionProvider';
 import { PrefsProvider, usePrefs } from './prefs';
@@ -14,13 +16,17 @@ import { historyActions } from '../store/historySlice';
 import { transferInFlight, transferWakeLock } from './wakeLock';
 
 /**
- * The real, status-driven app. The single SessionController instance lives outside render and is
- * reached only through method calls; React reads serializable projections from the store. Screens
- * are chosen by the FSM status (ScreenRouter) — no URL router, no SSR.
+ * The real, status-driven app. The core — the InviteCoordinator and the SessionControllers it holds —
+ * lives outside render and is reached only through method calls; React reads serializable projections
+ * from the store. Screens are chosen by the FSM status (ScreenRouter) — no URL router, no SSR. The
+ * page's one-time work (identity, STUN cross-check, storage sweeps) runs once, from an effect: the
+ * coordinator guards it, so StrictMode's second run does nothing.
  */
 export function App(): ReactElement {
   const dispatch = useAppDispatch();
-  const controller = useMemo(() => createSessionController(dispatch), [dispatch]);
+  const store = useStore<RootState>();
+  const controller = useMemo(() => createInviteCoordinator(dispatch, store.getState), [dispatch, store]);
+  useEffect(() => controller.boot(), [controller]);
 
   return (
     <PrefsProvider>

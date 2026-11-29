@@ -46,7 +46,7 @@
     "@vitejs/plugin-react": "^6.1.2",
     "eslint": "^10.12.0",
     "globals": "^17.13.0",
-    "hush-signaling-server": "github:maksimfrelikh/hush-signaling-server#369149e724db8a7aee26f5b8ea52475c14de3c09",
+    "hush-signaling-server": "github:maksimfrelikh/hush-signaling-server#9df4c3384733618411eccdbd629dfa35caa5415a",
     "prettier": "^3.9.10",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-eslint": "^8.71.1",

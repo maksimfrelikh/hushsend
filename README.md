@@ -141,8 +141,9 @@ be verified without a reference hash.
 
 **Feature-complete and deployed.** All four methods, the codeless reconnect, the mesh lobby, TURN,
 light/dark, the designed screen set (English only for now; the RU table is kept, the switch
-hidden), and the deployment are built and live. **507 vitest tests** (the client; the signaling
-server's 28 run in its own repository) and a
+hidden), and the deployment are built and live. **540 vitest tests** (2026-11-29, with the invite core —
+§ Invite — one link and one set of words for one receiver; the client; the signaling
+server's own run in its repository) and a
 Playwright e2e suite — **69 cases per engine: 68 run on chromium, 64 on firefox, 63 on webkit** (2026-11-23) (the
 silent-peer case needs CDP, and the two straight-into-Downloads cases apply only where the stream path
 does — desktop Chromium; the two site-storage cases skip on Playwright's WebKit, whose storage cannot
@@ -154,7 +155,10 @@ on the owner's Mac, on the Vite 8 / Vitest 5 / Playwright 1.65 toolchain, with t
 rule, the in-place "Retry with relay" and the fixes of its two reviews in (vitest 507 of 507; e2e 204
 passed, 12 skipped, none failed; axe 152 of 152). The screenshot gate ran the same day on the deploy
 host: 207 of 207 with the rule and the first review's fixes in, the 12 baselines of the retry's six
-scenes recorded there; the second review's fixes touch no screen.
+scenes recorded there; the second review's fixes touch no screen. On 2026-11-29, with the invite core
+in and the hush-signaling-server pin moved to its invite / `kick` commit, on the owner's Mac: vitest
+540 of 540, the chromium e2e 67 passed and 2 skipped (no UI changed, so the axe and screenshot gates
+were not re-run).
 Refresh them here whenever the suite grows.
 
 A second internal audit on **2026-09-12**, modelling a fully malicious signaling server rather than a
@@ -729,7 +733,8 @@ status check: **no file bytes flow unless the connection is authenticated** ([Co
 ```
 src/
 ├── core/                       # imperative, framework-agnostic; owns ALL live objects
-│   ├── SessionController.ts    # the boundary: UI → methods; core → dispatch
+│   ├── SessionController.ts    # one session: rendezvous, pairing, transfer; core → dispatch
+│   ├── invite/                 # InviteCoordinator — the UI's boundary: several SessionControllers, the two waits
 │   ├── signaling/              # WebSocket client — signaling only, every inbound frame zod-validated
 │   ├── webrtc/                 # RTCPeerConnection + DataChannel, DTLS fingerprints, backpressure
 │   ├── crypto/                 # cpace · sas · keyConfirmation · identity · enrollment · reconnect
@@ -805,7 +810,12 @@ the time one side closes the peer has already sent its tag/confirm and will comp
 DataChannel. Our own `SignalingClient.close()` sets its `closed` flag, so it never fires
 `onSignalingClose` — only the PEER observes a `peer-left`. The close is a **WS close ONLY** — there is
 **NO room-destroy / leave frame** (`close()` just closes the socket; `destroyRoom()` is a separate
-method used only by the words attempt-cap path).
+method, sent by a creator before its own close only where the room's names must go at once: the
+words and invite attempt caps, and the quiet close of a wait the coordinator lets go — § Invite —
+one link and one set of words for one receiver). The coordinator adds one thing at `connected`: in
+the same call, before the pairing's own socket closes, it destroys and closes every other wait the
+page holds (`hooks.onEstablished`), so no signaling socket of this page is left open once a pairing
+is connected.
 - **Liveness is the DataChannel/ICE, NOT room presence.** Each close makes the OTHER side observe a
   `peer-left`; that must NEVER drop / fail / bounce a connected (or about-to-be-connected) peer. This
   is enforced by **`src/core/livenessGate.ts` `peerLeftAbortsPairing(established, channelOpen)`**: a
@@ -1033,7 +1043,10 @@ untrusted-server transcript is not offline-attackable).
   itself on `connected` (1:1 privacy — server learns no duration) and the DataChannel persists,
   allowing long transfers (10GB+ at typical speeds may exceed 3 min).
   A counts attempts and can manually regenerate (fresh 5 words, new room). This bounds online
-  guessing: ≤10 tries × ~2 per guess ≈ 2^4 vs 2^41 secret space.
+  guessing: ≤10 tries × ~2 per guess ≈ 2^4 vs 2^41 secret space. Below the cap A frees the seat
+  itself after every failed attempt (`{type:'kick', peerId}` — the server closes that joiner with 4013
+  `removed`; since 2026-11-29), so a joiner that failed and keeps its socket open cannot hold the 1:1
+  room until the TTL.
 - Server: word-rooms cap at **2 peers max** (creator + one joiner; 3rd joiner bounced with
   `4002 'room full'`). This serializes guesses and ensures the room is 1:1.
 
@@ -1140,7 +1153,8 @@ nonces:
   one-time link/qr has a single receiver. A joiner past the cap is bounced with **4002 `'room full'`**.
   The room self-destructs after a short TTL **before `connected`**, freeing the code (a later join →
   **4009 `'room not found'`**; after `connected`, closing signaling does NOT drop the live P2P
-  channel). The **4-digit lobby TTL is an IDLE timeout** (`ROOM_TTL_MS = 180000`, ~3 min): every JOIN
+  channel). The **4-digit lobby TTL is an IDLE timeout** (`ROOM_TTL_MS = 630000`, 10.5 min since the
+  hush-signaling-server pin of 2026-11-29 — under it the coordinator's own 10-minute wait for the codes ends first): every JOIN
   re-arms it, so an actively-joined lobby lives while a stale one expires. The **words AND token TTLs
   stay armed from CREATE** (`WORD_ROOM_TTL_MS` / `TOKEN_ROOM_TTL_MS`, both 180000) and do NOT re-arm (a
   re-arm would let an attacker keep a 1:1 room alive by rejoining). **Per-IP create/join attempts are
@@ -1225,6 +1239,89 @@ generate / build / parse) + the link/qr branches in `SessionController`; no new 
   deterministic e2e injection point). The zxing WASM is served from our own origin, not a CDN — see § QR.
 - **Enrollment**: TOFU pinning runs after `connected` exactly as for words/room (method-agnostic),
   so link/qr pairs can later reconnect.
+
+#### Invite — one link and one set of words for one receiver
+
+**Core only, since 2026-11-29** — no screen calls it yet (the home screen that will is the next
+stage); the old create paths and screens run unchanged through the same object. Code:
+`SessionController.createInviteSession` and the invite section after the link/qr one,
+`src/core/invite/InviteCoordinator.ts`, `src/store/inviteSlice.ts`.
+
+- **One room, two names, two secrets.** `create=1&codeType=invite&room=<token>`: the client takes a
+  token of the link's shape (22 base64url characters) and the server allocates a word of the list
+  for the same strictly 1:1 room, answered in `welcome.room`. The invite holds BOTH secrets in reserve
+  — the link secret S and four secret words — so it is reachable by the link (or its QR) and by the
+  five spoken words. The receiver joins by the existing paths (`codeType=word` / `codeType=token`)
+  and runs the words or the link method exactly as today; nothing on the joining side knows it met
+  an invite.
+- **`via` picks exactly one secret.** To the invite's creator only, `peer-joined` says which name the
+  newcomer used (`via: 'word' | 'token'`, zod-validated, optional). At the start of the attempt that
+  puts ONE secret into the working fields — `prs` as for a words creator, `linkSecret` as for a link
+  creator — and the existing path runs it (CPace + key-confirmation under `CPACE_CONFIRM_DOMAIN`, or
+  key-confirmation over S under `LINK_CONFIRM_DOMAIN`). The projected method is `words` or `link`; the
+  internal method `invite` exists only while it waits. No `via`, or one the client does not know, is
+  refused and counted. Closed check: an attempt whose working fields hold both secrets, or neither,
+  fails — at the start of CPace (either role) and in `runKeyConfirmation`
+  (`holdsExactlyOneSecret`).
+- **Why a server lying about `via` gains nothing.** `via` is a hint from the untrusted server, never
+  an input to authentication. Said `token` for a newcomer by the word: the creator confirms over S,
+  which the newcomer does not hold, under the link domain — the attempt fails, no CPace runs, nothing
+  derived from the words is sent. Said `word` for a newcomer by the token: the creator runs CPace
+  against a peer that has no words — the attempt fails and is counted. Every CPace run against the
+  secret words is still one counted attempt, under the same `MAX_PAIRING_ATTEMPTS` = 10.
+- **One counter, a kick, destroy at the cap.** Failures through either name count against the one
+  invite. After each, the creator frees the seat (`kick`, the server closes the newcomer with 4013),
+  puts the secret back in reserve and waits again with the SAME codes — a failed link attempt is no
+  longer the end of the invite, as it is of a plain link. At the cap: `destroy` (both names go at
+  once), then the socket closes, and the failure reason is the words creator's `attempts`.
+- **Old server.** A server from before invites answers the unknown `codeType` with a 4-digit room.
+  `welcome.room` that is not a word of the list is refused at once and the socket closed
+  (`INVITE_UNSUPPORTED_REASON`).
+- **The coordinator.** The UI's `useSession()` is an `InviteCoordinator`, which holds several
+  SessionControllers instead of doubling the fields of one: `pair` (the invite), `room` (the 4-digit
+  room, `createRoomSession`), `main` (every entry: a code, a link, the words, a QR, Reconnect, and the
+  old create paths) and `active` — the one `connection` follows. The session calls go to `active`;
+  the privacy mode and the page-hide close go to every controller. New: `startInvite()`,
+  `cancelInvite()`, `newCodes()`, `retryServer()`, `cancelAttempt()`.
+- **The lens.** Each waiting controller dispatches through a lens: what it projects goes to the
+  `invite` slice (the codes, the room's roster, the attempt counter, `nat`), the rest — its reset,
+  its failure, its dispose — is dropped, so `connection.status` stays `idle` while only waiting and a
+  wait that is let go cannot reset the session on screen. The `invite` slice holds the link (with
+  S in its fragment) and the five words, as `connection.credential` does on the Share and Words
+  screens — the creator's own screen, never the server.
+- **Promotion.** An attempt through the invite promotes it in the controller's own stack
+  (`hooks.onEngage`): the coordinator replays the legal chain into `connection` (`createStarted` →
+  `roomReady`, as `words` or `link`) and the controller's own `pairingStarted` follows — no new FSM
+  state. The room is PAUSED meanwhile, not closed: its newcomers only update the cached roster, a
+  `pair-request` is answered `busy` (the refusal is in `onPairRequest`, through the hook), its own
+  expiry or a lost socket changes only its part of the slice. Success closes it — destroyed and
+  closed in the same call, before the invite's own socket closes (§ Signaling WS lifecycle); so does
+  every terminal failure of the invite. A failed attempt unpauses it: somebody in the room → the
+  invite is closed and the page is in the lobby as today; nobody → the invite waits again, same
+  codes, same room number. Somebody entering the room while the invite only waits promotes the room
+  the same way and closes the invite.
+- **Edges.** Every entry while the waits are open closes both first (`destroy` before each close),
+  then runs on `main`; a link in the fragment at load or on `hashchange` is such an entry when the
+  page is idle, and is dropped during a pairing as before (§ link / qr method). The privacy mode is
+  read when a connection starts, so the waits are not remade on a switch. "Retry with relay" carries
+  only the secret of the path that failed; "Start over" after an invite makes a new invite.
+  `pagehide` closes every socket of every controller, the invite's destroyed first. The page's
+  one-time work — the identity (one `SharedIdentity` for all controllers), the STUN cross-check, the
+  storage sweeps — runs once, from `InviteCoordinator.boot`.
+- **Time and the server.** `INVITE_TTL_MS` = 600 s (DEV `?inviteTtlMs=N`), under the server's 630 s
+  for both rooms: then both waits are destroyed and closed and the block reads `expired`. A socket
+  that does not open, or a create the server closes with anything but 4010 (4005, 4011, …), reads
+  `lost` for that wait (`retryServer()` opens it again); 4012 `token taken` is tried once more with a
+  new token and new secrets, then `lost`. The network check runs once per generation of codes
+  (§ Network check).
+- **Tests.** `SessionController.invite.test.ts` (each name on its own path and secret, the refused and
+  counted `via`, both closed checks, one counter with a kick after each failure, destroy before close
+  at the cap, the old server, a lie about `via` either way, the schema) and
+  `invite/InviteCoordinator.test.ts` (the winner and the quiet loser with no `connection/reset`, the
+  paused room answering `busy`, no socket left at `connected`, a terminal failure, back to the same
+  codes or on to the lobby, the room promoted, the TTL, `lost`, 4012, entries and a link while waiting,
+  the mode to every controller, one network check per generation, the page's work once, `pagehide`),
+  over the hub in `src/core/testing/fakeTransport.ts`.
 
 ### Crypto
 
@@ -1581,7 +1678,8 @@ only governs `iceServers`.)*
 The home **"Max privacy" toggle is FUNCTIONAL** and drives the WebRTC `iceServers` (the only transport
 behaviour behind it). It is a persisted UI pref (`prefs.tsx`, `hushsend.privacy`, **default `max`**;
 "Retry with relay" switches it for the visit without storing it — § Max-privacy strict model),
-pushed into the core via `<PrivacyModeSync>` (App) → `SessionController.setPrivacyMode`. The mode is
+pushed into the core via `<PrivacyModeSync>` (App) → `InviteCoordinator.setPrivacyMode`, which hands it to
+every SessionController the page holds. The mode is
 **read at pairing start** (when `iceServers` are assembled), so flipping it mid-session affects the
 **NEXT** connection, NOT the live one. **Max-privacy is STRICT — it NEVER relays** (no consent
 escalation): a live Max-privacy ICE failure is **terminal** (→ `failed` + a switch-to-Reliable hint),
@@ -1737,8 +1835,8 @@ then these always-on mechanisms keep a Max-privacy pairing direct, and a direct 
     and it belongs to the engaged peer — it is dropped when a words creator goes back to its words or
     a lobby pairing is reset). No other frame moves a failed side either (§ Signaling WS lifecycle).
   - **Where the two meet: a rendezvous derived from the failed attempt, not the old room.** A room
-    on the signaling server lives 3 minutes (words and token rooms from creation, a 4-digit room
-    since its last join), and a failed direct attempt has usually spent most of that. So the retry
+    on the signaling server lives 3 minutes (words and token rooms from creation; a 4-digit room 10.5
+    minutes since its last join), and a failed direct attempt has usually spent most of that. So the retry
     never depends on the old socket: both sides compute the same 128-bit token from the two DTLS
     fingerprints of the failed attempt (`relayRetryToken`, `src/core/relayRetry.ts`: SHA-256 under
     its own label, the fingerprints in sorted order) and take that token room, join-or-create — the
@@ -1921,7 +2019,12 @@ attestation: it refuses nothing and never changes the mode.
   user's action that starts a pairing (an invite, a code, Reconnect, a link opened), in Max privacy
   only, in parallel with the rendezvous. Never on page load. Measured from the home network against
   the live servers: `direct` after 0.4–0.5 s in Chromium and Firefox. A result that arrives after its
-  session ended is dropped. Reliable does not ask: its relay covers the case.
+  session ended is dropped. Reliable does not ask: its relay covers the case. The two waits of the
+  coordinator (§ Invite — one link and one set of words for one receiver) do not ask each for itself:
+  `InviteCoordinator.startNatCheck` runs it ONCE per generation of codes, into `invite.nat`, which no
+  reset of a waiting controller reaches; it follows a wait into `connection.nat` when that wait
+  becomes the session, and a switch to Max privacy while codes are up starts it if the generation has
+  not had it.
 - **Projection.** `connection.nat` (`{ verdict, ipv6 }`). Only `symmetric` reaches the screen:
   `NatWarning` (testid `nat-warning`) under the title of the Share, code-words, lobby and reconnect-wait
   screens and on the Connecting screen's key-agreement stage — the joiner's only screen before the

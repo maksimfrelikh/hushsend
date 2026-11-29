@@ -104,6 +104,9 @@ const hoisted = vi.hoisted(() => {
       if (target) setTimeout(() => !target.closed && !target.dead && target.handlers.onSignal?.(from, data), 0);
     }
     destroyRoom(): void {}
+    /** A words creator frees the seat of a joiner whose attempt failed. Not modelled: nothing here
+     *  depends on the seat, only on what the controllers do. */
+    kick(): void {}
     async requestTurnCredentials(): Promise<{ urls: string[]; username: string; credential: string }> {
       if (this.closed || this.dead) return NO_TURN;
       hub.turnRequests.push(this.id);

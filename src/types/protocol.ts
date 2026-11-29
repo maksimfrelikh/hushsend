@@ -40,10 +40,20 @@ export const welcomeSchema = z.object({
   peers: z.array(peerInfoSchema).max(64),
 });
 
+/**
+ * `via` — only in an invite room (`codeType=invite`) and only to its creator: which of the room's two
+ * names the newcomer used, the word or the token. The creator picks the one secret it pairs with from
+ * it. A hint from the UNTRUSTED server and nothing more: a lie about it can only make the attempt fail
+ * (README § Invite — one link and one set of words for one receiver).
+ */
+export const inviteViaSchema = z.enum(['word', 'token']);
+export type InviteVia = z.infer<typeof inviteViaSchema>;
+
 export const peerJoinedSchema = z.object({
   type: z.literal('peer-joined'),
   peerId: z.string().max(ID_MAX),
   joinedAt: z.number(),
+  via: inviteViaSchema.optional(),
 });
 
 export const peerLeftSchema = z.object({

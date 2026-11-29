@@ -1,20 +1,22 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import type { SessionController } from '../core/SessionController';
+import type { InviteCoordinator } from '../core/invite/InviteCoordinator';
 
-const SessionContext = createContext<SessionController | null>(null);
+const SessionContext = createContext<InviteCoordinator | null>(null);
 
 export function SessionProvider({
   controller,
   children,
 }: {
-  controller: SessionController;
+  controller: InviteCoordinator;
   children: ReactNode;
 }) {
   return <SessionContext.Provider value={controller}>{children}</SessionContext.Provider>;
 }
 
-/** UI calls the imperative core through this hook — it never touches live objects directly. */
-export function useSession(): SessionController {
+/** UI calls the imperative core through this hook — it never touches live objects directly. What it
+ *  returns is the coordinator (core/invite/InviteCoordinator.ts), which takes every SessionController
+ *  call and passes it to the session on screen. */
+export function useSession(): InviteCoordinator {
   const ctx = useContext(SessionContext);
   if (!ctx) throw new Error('useSession must be used within <SessionProvider>');
   return ctx;

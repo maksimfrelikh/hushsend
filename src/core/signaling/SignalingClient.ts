@@ -1,11 +1,12 @@
-import { serverMessageSchema, type PeerInfo } from '../../types/protocol';
+import { serverMessageSchema, type InviteVia, type PeerInfo } from '../../types/protocol';
 import { NO_TURN, type TurnCredentials } from '../iceServers';
 
 export interface SignalingHandlers {
   /** `peers` is the existing-room roster (mesh lobby): {id, joinedAt} each. */
   onWelcome?: (selfId: string, room: string, peers: PeerInfo[]) => void;
-  /** a newcomer arrived — carries the server-stamped joinedAt for the roster. */
-  onPeerJoined?: (peer: PeerInfo) => void;
+  /** a newcomer arrived — carries the server-stamped joinedAt for the roster, and in an invite room
+   *  (to its creator only) which of the room's two names it used. */
+  onPeerJoined?: (peer: PeerInfo, via?: InviteVia) => void;
   onPeerLeft?: (peerId: string) => void;
   onSignal?: (from: string, data: unknown) => void;
   /** Server invalidated our word room (TTL expiry / creator destroy). `reason` is informational. */
@@ -19,10 +20,13 @@ export interface SignalingHandlers {
  * `codeType` picks the rendezvous-code shape the server allocates/validates:
  * default (omitted) = the 4-digit code used by the ROOM method; `'word'` = a single
  * EFF-short-#2 rendezvous word, used by the "words" method; `'token'` = a high-entropy
- * 128-bit base64url token, used by the link/qr methods (unguessable, strictly 1:1).
+ * 128-bit base64url token, used by the link/qr methods (unguessable, strictly 1:1); `'invite'` =
+ * create only — one 1:1 room under the client's own token AND a server-allocated word, two names of
+ * one room (`room` carries the token; `welcome.room` answers with the word).
  */
 export type ConnectOptions =
   | { create: true; codeType?: 'word' | 'token' }
+  | { create: true; codeType: 'invite'; room: string }
   | { join: string; codeType?: 'word' | 'token' };
 
 const APP_ID = 'filetransfer';
@@ -52,8 +56,10 @@ export class SignalingClient {
    *  (join an existing one). Resolves once the socket is open, rejects if it fails to open. */
   connect(opts: ConnectOptions): Promise<void> {
     const params = new URLSearchParams({ app: APP_ID });
-    if ('create' in opts) params.set('create', '1');
-    else params.set('room', opts.join);
+    if ('create' in opts) {
+      params.set('create', '1');
+      if ('room' in opts) params.set('room', opts.room);
+    } else params.set('room', opts.join);
     if (opts.codeType) params.set('codeType', opts.codeType);
     // No `device` hint any more (removed 2026-09-27 — see protocol.ts peerInfoSchema): nothing about
     // this device goes to the server beyond what the connection itself exposes.
@@ -104,7 +110,7 @@ export class SignalingClient {
         this.handlers.onWelcome?.(msg.selfId, msg.room, msg.peers);
         break;
       case 'peer-joined':
-        this.handlers.onPeerJoined?.({ id: msg.peerId, joinedAt: msg.joinedAt });
+        this.handlers.onPeerJoined?.({ id: msg.peerId, joinedAt: msg.joinedAt }, msg.via);
         break;
       case 'peer-left':
         this.handlers.onPeerLeft?.(msg.peerId);
@@ -159,10 +165,19 @@ export class SignalingClient {
     this.ws.send(JSON.stringify({ type: 'signal', to, data }));
   }
 
-  /** Words method, creator only: ask the server to invalidate our word room (free the word,
-   *  evict the joiner). The server honors it only from the socket that created the room. */
+  /** Creator only: ask the server to invalidate our room — free its name(s) at once and evict
+   *  whoever is in it. The server honors it only from the socket that created the room. Sent BEFORE
+   *  our own close wherever the names must be free synchronously (an invite: a plain close frees
+   *  them only when the server has seen it). */
   destroyRoom(): void {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ type: 'destroy' }));
+  }
+
+  /** Creator of a 1:1 room only (`word`, `token`, `invite`): close the named peer's socket (4013
+   *  `removed`) and free its seat now, so a peer that failed an attempt cannot hold the seat by never
+   *  closing its socket. The room, its names and its TTL stay. Ignored by the server anywhere else. */
+  kick(peerId: string): void {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ type: 'kick', peerId }));
   }
 
   close(): void {

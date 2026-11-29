@@ -3,6 +3,7 @@ import connection from './connectionSlice';
 import transfer from './transferSlice';
 import history from './historySlice'; // session-only transfer history (in-memory, NOT persisted)
 import dev from './devSlice'; // auxiliary projections (identity / pinned peer / fingerprints / log)
+import invite from './inviteSlice'; // the two waits of the home screen: the invite and the 4-digit room
 
 /**
  * The store holds ONLY serializable projections of session state.
@@ -11,7 +12,7 @@ import dev from './devSlice'; // auxiliary projections (identity / pinned peer /
  * that, RTK's default serializability check stays ON.
  */
 export const store = configureStore({
-  reducer: { connection, transfer, history, dev },
+  reducer: { connection, transfer, history, dev, invite },
 });
 
 export type RootState = ReturnType<typeof store.getState>;
