@@ -147,7 +147,9 @@ const ALLOWED: Record<ConnectionStatus, ConnectionStatus[]> = {
   // words method: a failed pairing attempt below the cap returns A to awaitingPeer (same words,
   // wait for the next joiner) — hence pairing/confirming → awaitingPeer. No new states added.
   pairing: ['awaitingSas', 'confirming', 'awaitingPeer', 'failed'],
-  awaitingSas: ['confirming', 'failed'],
+  // a lobby pick cancelled while the SAS is on screen, or `busy` from the engaged peer then, goes back
+  // to the lobby (returnToLobby clears the words); `connected` still needs `confirming` first.
+  awaitingSas: ['confirming', 'awaitingPeer', 'failed'],
   confirming: ['connected', 'awaitingPeer', 'failed'],
   connected: ['idle', 'failed'], // 'idle' = clean session end / reset
   failed: ['idle'],
@@ -262,8 +264,9 @@ const slice = createSlice({
     lobbyNotice(state, action: PayloadAction<{ kind: 'busy'; peerId: string } | null>) {
       state.notice = action.payload;
     },
-    /** Return to the lobby after a bounced pick (busy) WITHOUT leaving the room: `pairing →
-     *  awaitingPeer`, clearing the half-started pairing's per-pair projections but KEEPING the room
+    /** Return to the lobby after a bounced or cancelled pick (busy) WITHOUT leaving the room:
+     *  `pairing | awaitingSas | confirming → awaitingPeer`, clearing the half-started pairing's
+     *  per-pair projections (the SAS words among them) but KEEPING the room
      *  code + roster so the human can pick another peer. (General return-to-lobby after a finished
      *  session is a separate, deferred feature.) */
     returnToLobby(state) {

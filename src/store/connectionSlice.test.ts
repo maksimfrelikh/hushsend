@@ -80,6 +80,25 @@ describe('connection slice — lobby roster', () => {
     expect(s.roster.map((p) => p.id)).toEqual(['alpha-fox', 'zeta-owl']);
   });
 
+  it('returnToLobby from awaitingSas: back to the lobby, the SAS words and role cleared', () => {
+    // A lobby pick cancelled while the three words are on screen, or a `busy` from the engaged peer
+    // then: the core has already gone back to the lobby, and the store must follow — not stay on a
+    // SAS screen whose words belong to a pairing that no longer exists.
+    let s = reducer(undefined, connectionActions.createStarted({ method: 'room' }));
+    s = reducer(s, connectionActions.roomReady({ room: '1234', credential: null }));
+    s = reducer(s, connectionActions.pairingStarted({ peerId: 'zeta-owl' }));
+    s = reducer(s, connectionActions.sasRoleResolved({ role: 'reader' }));
+    s = reducer(s, connectionActions.sasReady({ sas: 'alpha bravo charlie' }));
+    expect(s.status).toBe('awaitingSas');
+    s = reducer(s, connectionActions.returnToLobby());
+    expect(s).toMatchObject({ status: 'awaitingPeer', sas: null, sasRole: null, peerId: null, room: '1234' });
+    // …and it opens nothing else: awaitingSas still cannot reach `connected` without `confirming`.
+    s = reducer(s, connectionActions.pairingStarted({ peerId: 'alpha-fox' }));
+    s = reducer(s, connectionActions.sasReady({ sas: 'delta echo foxtrot' }));
+    s = reducer(s, connectionActions.connectionEstablished());
+    expect(s.status).toBe('awaitingSas');
+  });
+
   it('reset clears the roster and the notice', () => {
     let s = reducer(undefined, connectionActions.rosterSet([peer('a')]));
     s = reducer(s, connectionActions.lobbyNotice({ kind: 'busy', peerId: 'a' }));

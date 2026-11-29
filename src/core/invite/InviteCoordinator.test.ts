@@ -457,3 +457,168 @@ describe('the page goes away', () => {
     destroyedThenClosed(p.pairId);
   });
 });
+
+/** The hub's socket of a controller. */
+const sockOf = (c: SessionController) => hub.sockets.find((s) => s.id === inner(c).signaling!.id)!;
+const peerIdOf = (c: SessionController): string | null =>
+  (c as unknown as { peerId: string | null }).peerId;
+/** Controllers of this page engaged in a pairing right now — never more than one. */
+function pairingsOn(p: Page): number {
+  const ctrls = [p.internals.main, p.internals.pair?.ctrl, p.internals.room?.ctrl];
+  return ctrls.filter((c) => c && peerIdOf(c) !== null).length;
+}
+
+describe('one pairing on the page at a time', () => {
+  it('a pair-request into the WAITING room from nobody in it starts nothing; the real member pairs', async () => {
+    const p = await started();
+    sockOf(p.roomCtrl()).handlers.onSignal?.('pzzzz', { kind: 'pair-request' });
+    await settle();
+    expect(peerIdOf(p.roomCtrl())).toBeNull();
+    expect(inner(p.roomCtrl()).peer).toBeNull();
+    expect(hub.frames.filter((f) => f.to === 'pzzzz')).toEqual([]);
+    expect(p.conn().status).toBe('idle');
+    const c = await joinRoom(p);
+    expect(p.conn()).toMatchObject({ status: 'awaitingPeer', method: 'room' });
+    c.sc.pickPeer(p.roomId);
+    await settle();
+    expect(c.conn().notice).toBeNull();
+    expect(p.conn().status).toBe('pairing');
+    expect(peerIdOf(p.roomCtrl())).toBe(c.internals.signaling!.id);
+    expect(pairingsOn(p)).toBe(1);
+  });
+
+  it('a forged pair-request, then a guest by the token: only the invite pairs', async () => {
+    const p = await started();
+    sockOf(p.roomCtrl()).handlers.onSignal?.('pzzzz', { kind: 'pair-request' });
+    await settle();
+    await joinByToken(p);
+    expect(peerIdOf(p.roomCtrl())).toBeNull();
+    expect(peerIdOf(p.pairCtrl())).not.toBeNull();
+    expect(p.conn()).toMatchObject({ status: 'pairing', method: 'link' });
+    expect(pairingsOn(p)).toBe(1);
+  });
+
+  it('a member in the room makes it the lobby first, and its pick is the one pairing', async () => {
+    const p = await started();
+    // The member is in the room — so the room is the lobby by then; the request reaches the lobby.
+    const c = await joinRoom(p);
+    expect(p.internals.active).toBe(p.internals.room!.ctrl);
+    c.sc.pickPeer(p.roomId);
+    await settle();
+    expect(pairingsOn(p)).toBe(1);
+  });
+});
+
+describe('cancelling a lobby pick on the SAS screen', () => {
+  it('goes back to the lobby in the store as in the core: no stale words, the next pick works', async () => {
+    const p = await started();
+    const c = await joinRoom(p);
+    c.sc.pickPeer(p.roomId);
+    await settle();
+    pcOf(p.roomCtrl()).open();
+    pcOf(c.sc).open();
+    await settle(50);
+    expect(p.conn().status).toBe('awaitingSas');
+    p.co.cancelAttempt();
+    await settle();
+    expect(p.conn()).toMatchObject({
+      status: 'awaitingPeer',
+      method: 'room',
+      sas: null,
+      sasRole: null,
+    });
+    expect(peerIdOf(p.roomCtrl())).toBeNull();
+    // The peer's channel closed under it: it fails its SAS pairing, and the lobby takes the next one.
+    expect(c.conn().status).toBe('failed');
+    const d = device(); // the lobby's code is on the lobby screen now (connection.room)
+    void d.sc.joinRoomSession(p.conn().room!);
+    await settle();
+    d.sc.pickPeer(p.roomId);
+    await settle();
+    expect(p.conn().status).toBe('pairing');
+  });
+});
+
+describe('a guest that leaves an attempt by the link', () => {
+  it('before any transport (Max): a failed attempt — counted, the same codes, no retry offered', async () => {
+    const p = await started();
+    const before = { link: p.inv().pair.link, words: p.inv().pair.words };
+    const b = await joinByToken(p);
+    expect(pcOf(p.pairCtrl()).remoteFingerprint()).not.toBeNull(); // the descriptions crossed
+    b.sc.dispose();
+    await settle();
+    expect(p.conn()).toMatchObject({ status: 'idle', relayRetry: 'none' });
+    expect(p.inv()).toMatchObject({
+      pair: { state: 'ready', ...before },
+      attempts: { count: 1 },
+      engaged: false,
+    });
+    expect(openIds()).toEqual(expect.arrayContaining([p.pairId, p.roomId]));
+  });
+
+  it('but ICE failing with the guest still there stays the direct failure, with the relay retry', async () => {
+    const p = await started();
+    await joinByToken(p);
+    pcOf(p.pairCtrl()).failIce();
+    await settle();
+    expect(p.conn()).toMatchObject({ status: 'failed', error: DIRECT, relayRetry: 'offered' });
+    expect(p.inv().attempts.count).toBe(0);
+  });
+});
+
+describe('a failed attempt leaves nothing to the next', () => {
+  it('a path-attest the failing guest slipped in does not decide the next attempt’s path', async () => {
+    const p = await started();
+    const b = await joinByWord(p, /* wrong */ true);
+    pcOf(p.pairCtrl()).open();
+    void pcOf(b.sc).send(JSON.stringify({ kind: 'path-attest', addrs: ['203.0.113.66'] }));
+    await settle(1);
+    pcOf(b.sc).open();
+    await settle();
+    expect(p.inv().attempts.count).toBe(1);
+    expect(
+      (p.pairCtrl() as unknown as { pendingPathAttest: unknown }).pendingPathAttest,
+    ).toBeNull();
+    const c = await joinByToken(p);
+    pcOf(p.pairCtrl()).open();
+    await settle(5);
+    pcOf(c.sc).open();
+    await settle(50);
+    expect(p.conn().status).toBe('connected');
+    const devState = p.store.getState().dev;
+    expect(devState.pathPeerAddrs).toEqual(['192.0.2.7']);
+    expect(devState.pathVerdict).toBe('ok');
+  });
+
+  it('the room is unpaused: after a failed attempt a room member’s pick is taken, not answered busy', async () => {
+    const p = await started();
+    const b = await joinByWord(p, true);
+    pcOf(p.pairCtrl()).open();
+    pcOf(b.sc).open();
+    await settle();
+    expect(p.conn().status).toBe('idle');
+    const c = await joinRoom(p);
+    c.sc.pickPeer(p.roomId);
+    await settle();
+    expect(c.conn().notice).toBeNull();
+    expect(p.conn()).toMatchObject({ status: 'pairing', method: 'room' });
+  });
+});
+
+describe('the generation’s time', () => {
+  it('retryServer does not lengthen it: a wait made again ends with the generation', async () => {
+    hub.refuseCreate = { kind: 'lobby', code: 4005, reason: 'no free rooms' };
+    const p = page();
+    p.co.startInvite();
+    await settle();
+    expect(p.inv()).toMatchObject({ pair: { state: 'ready' }, room: { state: 'lost' } });
+    hub.refuseCreate = null;
+    await settle(INVITE_TTL_MS / 2);
+    p.co.retryServer();
+    await settle();
+    expect(p.inv().room.state).toBe('ready');
+    await settle(INVITE_TTL_MS / 2);
+    expect(p.inv().pair.state).toBe('expired');
+    expect(p.inv().room.state).toBe('expired');
+  });
+});

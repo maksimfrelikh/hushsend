@@ -58,6 +58,8 @@ interface Internals {
   } | null;
   onPeerJoined(peer: { id: string; joinedAt: number }, via?: string): void;
   beginCpaceAsInitiator(): void;
+  pendingPathAttest: string[] | null;
+  pendingEnrollFrame: unknown;
 }
 
 function side(hooks?: (store: Store) => SessionHooks) {
@@ -353,5 +355,147 @@ describe('protocol: via', () => {
     expect(peerJoinedSchema.parse({ ...base, via: 'token' }).via).toBe('token');
     expect(peerJoinedSchema.safeParse({ ...base, via: 'room' }).success).toBe(false);
     expect(peerJoinedSchema.safeParse({ ...base, via: 1 }).success).toBe(false);
+  });
+});
+
+const sent = (s: Side, to: string, data: unknown): void =>
+  hub.sockets.find((x) => x.id === s.internals.signaling!.id)!.send(to, data);
+
+describe('a failed attempt is counted once and leaves nothing to the next', () => {
+  it('a mismatch followed by the channel closing counts ONE attempt (invite and words creator alike)', async () => {
+    const a = await made();
+    const b = await joinByWord(a, /* wrong */ true);
+    await openChannel(a, b);
+    await settle(1_000);
+    expect(attempts(a)).toBe(1);
+
+    resetTransport();
+    const w = side();
+    void w.sc.createWordsSession();
+    await settle();
+    const words = [...w.state().credential!];
+    words[4] = words[4] === words[3] ? words[2] : words[3];
+    const j = side();
+    void j.sc.joinWordsSession(words);
+    await settle();
+    await openChannel(w, j);
+    await settle(1_000);
+    expect(w.store.getState().dev.pairingAttempts).toBe(1);
+  });
+
+  it('two failure signals of one attempt in one stack count once (the per-attempt guard itself)', async () => {
+    // Everything after the teardown is shut out by the connection's own handler guard; this is the
+    // case that guard cannot see — two signals before the stack unwinds.
+    const w = side();
+    void w.sc.createWordsSession();
+    await settle();
+    const j = side();
+    void j.sc.joinWordsSession([...w.state().credential!]);
+    await settle();
+    const fail = (
+      w.sc as unknown as { onWordsPairingFailure(r: string): void }
+    ).onWordsPairingFailure.bind(w.sc);
+    fail('key-confirmation mismatch');
+    fail('channel closed during pairing');
+    expect(w.store.getState().dev.pairingAttempts).toBe(1);
+  });
+
+  it('words creator: a path-attest slipped in by a failing joiner does not reach the next pairing', async () => {
+    const w = side();
+    void w.sc.createWordsSession();
+    await settle();
+    const right = [...w.state().credential!];
+    const wrong = [...right];
+    wrong[4] = wrong[4] === wrong[3] ? wrong[2] : wrong[3];
+    const j1 = side();
+    void j1.sc.joinWordsSession(wrong);
+    await settle();
+    pc(w).open();
+    void pc(j1).send(JSON.stringify({ kind: 'path-attest', addrs: ['203.0.113.66'] }));
+    await settle(1);
+    pc(j1).open();
+    await settle();
+    expect(w.store.getState().dev.pairingAttempts).toBe(1);
+    expect(w.internals.pendingPathAttest).toBeNull();
+    expect(w.internals.pendingEnrollFrame).toBeNull();
+    const j2 = side();
+    void j2.sc.joinWordsSession(right);
+    await settle();
+    await openChannel(w, j2);
+    await settle(50);
+    expect(w.state().status).toBe('connected');
+    expect(w.store.getState().dev.pathPeerAddrs).toEqual(['192.0.2.7']);
+    expect(w.store.getState().dev.pathVerdict).toBe('ok');
+  });
+
+  it('a late failure of the tag send belongs to its own attempt, not to the next', async () => {
+    const a = await made();
+    const b = await joinByToken(a);
+    pc(a).send = () => new Promise((_, reject) => setTimeout(() => reject(new Error('late')), 60));
+    pc(a).open();
+    a.sc.abandonAttempt(); // attempt 1 ends here, counted
+    await settle();
+    expect(attempts(a)).toBe(1);
+    void b;
+    await joinByToken(a); // attempt 2 is under way when attempt 1's send fails
+    expect(a.internals.invite!.engaged).toBe(true);
+    await settle(80);
+    expect(attempts(a)).toBe(1);
+    expect(a.internals.invite!.engaged).toBe(true);
+  });
+});
+
+describe('the invite room is the only one an invite destroys', () => {
+  it('equal ids from the server: the attempt fails closed and the invite room goes, destroy first', async () => {
+    const a = await made();
+    const id = a.internals.signaling!.id;
+    a.internals.onPeerJoined({ id, joinedAt: 0 }, 'token');
+    expect(a.calls.failed.map(([r]) => r)).toEqual([
+      'cannot resolve pairing role — missing peer id',
+    ]);
+    const destroy = hub.events.indexOf(`destroy ${id}`);
+    expect(destroy).toBeGreaterThanOrEqual(0);
+    expect(hub.events.indexOf(`close ${id}`)).toBeGreaterThan(destroy);
+  });
+
+  it('after "Retry with relay" the retry room is closed plainly — no destroy sent there', async () => {
+    const a = await made();
+    const b = await joinByToken(a);
+    pc(a).failIce();
+    pc(b).failIce();
+    await settle();
+    expect(a.state().relayRetry).toBe('offered');
+    void a.sc.retryWithRelay();
+    await settle();
+    const retryId = a.internals.signaling!.id;
+    expect(a.state()).toMatchObject({ status: 'awaitingPeer', relayRetry: 'active' });
+    a.sc.dispose();
+    expect(hub.events).toContain(`close ${retryId}`);
+    expect(hub.events).not.toContain(`destroy ${retryId}`);
+  });
+});
+
+describe('a busy from the engaged peer on the SAS screen', () => {
+  it('returns the store to the lobby with the core, the words gone', async () => {
+    const a = side();
+    void a.sc.createRoomSession();
+    await settle();
+    const b = side();
+    void b.sc.joinRoomSession(a.state().room!);
+    await settle();
+    b.sc.pickPeer(a.internals.signaling!.id);
+    await settle();
+    await openChannel(a, b);
+    await settle(50);
+    expect(a.state().status).toBe('awaitingSas');
+    sent(b, a.internals.signaling!.id, { kind: 'busy' });
+    await settle();
+    expect(a.state()).toMatchObject({
+      status: 'awaitingPeer',
+      sas: null,
+      sasRole: null,
+      peerId: null,
+    });
+    expect(a.internals.peerId).toBeNull();
   });
 });

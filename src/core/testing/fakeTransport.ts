@@ -194,19 +194,26 @@ export class FakeSignaling {
     hub.events.push(`kick ${this.id} ${peerId}`);
     const room = this.room;
     if (!room || room.creator !== this || room.kind === 'lobby') return;
-    room.members.find((m) => m.id === peerId)?.serverClose(4013, 'removed');
+    // As signaling-server.js: the seat is free at once and the creator hears `peer-left` in the same
+    // turn, not after the kicked socket's close has gone round.
+    room.members
+      .find((m) => m.id === peerId)
+      ?.serverClose(4013, 'removed', false, /* leftNow */ true);
   }
 
   async requestTurnCredentials(): Promise<typeof NO_TURN> {
     return NO_TURN;
   }
 
-  private leave(): void {
+  private leave(now = false): void {
     const room = this.room;
     if (!room) return;
     room.members = room.members.filter((m) => m !== this);
     const id = this.id;
-    for (const m of room.members) later(() => m.isOpen() && m.handlers.onPeerLeft?.(id));
+    for (const m of room.members) {
+      if (now) m.handlers.onPeerLeft?.(id);
+      else later(() => m.isOpen() && m.handlers.onPeerLeft?.(id));
+    }
     if (room.members.length === 0)
       for (const name of room.names) if (hub.rooms.get(name) === room) hub.rooms.delete(name);
   }
@@ -220,11 +227,11 @@ export class FakeSignaling {
   }
 
   /** The SERVER closes this socket (a room-closed frame first when the room went away). */
-  serverClose(code: number, reason: string, roomClosed = false): void {
+  serverClose(code: number, reason: string, roomClosed = false, leftNow = false): void {
     if (!this.isOpen()) return;
     if (roomClosed) this.handlers.onRoomClosed?.(reason);
     this.dead = true;
-    this.leave();
+    this.leave(leftNow);
     this.handlers.onClose?.(code, reason);
   }
 }
@@ -248,6 +255,8 @@ export class MockPeerConnection {
   readonly fp = `AA:BB:${String(++certs).padStart(4, '0')}`;
   remoteFp: string | null = null;
   closed = false;
+  /** the channel opened on this side */
+  opened = false;
   readonly sent: (string | ArrayBuffer)[] = [];
   constructor(
     public handlers: PcHandlers,
@@ -271,8 +280,14 @@ export class MockPeerConnection {
     const other = pcs.find((p) => p.fp === this.remoteFp);
     if (other) later(() => !other.closed && other.handlers.onMessage(data));
   }
+  /** Closing an open channel closes it for the other side too, as a DataChannel does. */
   close(): void {
+    if (this.closed) return;
     this.closed = true;
+    if (!this.opened) return;
+    const other = pcs.find((p) => p.fp === this.remoteFp && p.remoteFp === this.fp);
+    if (other)
+      later(() => !other.closed && other.opened && other.handlers.onClose('data channel closed'));
   }
   localFingerprint(): string | null {
     return this.fp;
@@ -297,6 +312,7 @@ export class MockPeerConnection {
     else this.handlers.onClose('ICE failed');
   }
   open(): void {
+    this.opened = true;
     this.handlers.onOpen();
   }
 }

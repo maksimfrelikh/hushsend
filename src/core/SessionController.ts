@@ -909,6 +909,10 @@ export class SessionController {
 
   private selfId: string | null = null;
   private peerId: string | null = null;
+  /** Who the server says is in the room with us (welcome / peer-joined / peer-left). A lobby
+   *  `pair-request` from anyone else is not a pick by a member — the server announces every arrival
+   *  before relaying its frames — and starts nothing. */
+  private readonly members = new Set<string>();
   private isCreator = false;
   /** Which rendezvous+auth method this session is running. Drives the welcome/peer-joined
    *  branch and which key-confirmation onChannelOpen runs. */
@@ -1190,6 +1194,8 @@ export class SessionController {
     this.dispatch(devActions.setSelfId(selfId));
     // Seed the roster from the existing-room peers (mesh lobby — room method). Harmless for
     // words/link/qr (they auto-pair below and never render the roster).
+    this.members.clear();
+    for (const p of peers) this.members.add(p.id);
     this.dispatch(connectionActions.rosterSet(peers));
     if (this.relayRetry?.active) {
       // The retry rendezvous: nothing to show and nobody to pick. The peer that tapped first is
@@ -1243,6 +1249,7 @@ export class SessionController {
 
   private onPeerJoined(peer: PeerInfo, via?: InviteVia): void {
     // Always reflect the newcomer in the roster (every method seeds it; only the lobby renders it).
+    this.members.add(peer.id);
     this.dispatch(connectionActions.rosterAdd(peer));
     if (this.ended) return;
     if (this.isLobby()) return; // lobby: pairing starts on a human pick, not on a join — just roster
@@ -1312,6 +1319,10 @@ export class SessionController {
    */
   private onPairRequest(from: string): void {
     if (this.peerId === from) return; // already engaged with this peer (glare/duplicate) — ignore
+    if (!this.members.has(from)) {
+      this.dispatch(devActions.appendLog(`lobby: pair-request from ${from}, who is not in the room — ignored`));
+      return;
+    }
     // Busy with someone else → clear reject. That includes a lobby the coordinator holds paused while
     // this page's invite runs an attempt: nothing here is engaged, so without asking it this side
     // would start a second pairing of its own.
@@ -1360,6 +1371,7 @@ export class SessionController {
     this.peerConfirmTag = null;
     this.confirmSettled = false;
     this.clearConfirmTimeout();
+    this.forgetAttemptFrames();
     this.sas = newSasState(); // fresh nonce for the next pick (still a SAS-room lobby session)
     this.waitingInRoom = true;
     this.dispatch(connectionActions.returnToLobby());
@@ -1386,6 +1398,11 @@ export class SessionController {
     if (!role) {
       // Fail closed: an unresolved role (a missing/equal id — impossible in a real room, ids are
       // unique) must NEVER silently default a side, or both could land on the same role and deadlock.
+      // An invite's room goes with it, both names at once.
+      if (this.invite) {
+        this.signaling?.destroyRoom();
+        this.signaling?.close();
+      }
       this.fail(new Error('cannot resolve pairing role — missing peer id'));
       return;
     }
@@ -1514,6 +1531,7 @@ export class SessionController {
   private onPeerLeft(peerId: string): void {
     // Always drop the leaver from the roster (and clear a stale "busy" notice naming it). A peer we
     // are NOT paired with leaving the lobby must update the roster but otherwise not disturb us.
+    this.members.delete(peerId);
     this.dispatch(connectionActions.rosterRemove({ peerId }));
     if (this.ended || peerId !== this.peerId) return;
     if (import.meta.env.DEV) console.debug('[session] peer left', peerId);
@@ -1534,7 +1552,10 @@ export class SessionController {
     // link/qr: same gate — a peer dropping before the transport is up aborts this single-use attempt
     // (no bytes); a post-channel-open `peer-left` is the benign post-connect close and is ignored.
     if ((this.method === 'link' || this.method === 'qr') && peerLeftAbortsPairing(this.established, this.channelOpen)) {
-      if (this.peerLeftWhileDirectAttempt()) this.failDirectAfterPeerLeft();
+      // An invite's guest that leaves before any transport has ended its attempt, whatever ICE was
+      // doing: the invite waits again (counted) rather than ending on a relay retry offered to nobody.
+      if (this.invite?.engaged) this.onInviteAttemptFailure('peer left during pairing', /* peerGone */ true);
+      else if (this.peerLeftWhileDirectAttempt()) this.failDirectAfterPeerLeft();
       else this.failLink('peer left during pairing');
     }
     // reconnect: a peer dropping mid-re-auth is a hard stop (no bytes). Gated by
@@ -2142,9 +2163,16 @@ export class SessionController {
     // leave us in `confirming` until the untrusted server's room TTL rescues us.
     this.armConfirmTimeout();
     const tag = makeConfirmation(secret, local, remote, this.role, this.confirmDomain());
+    const attempt = this.attempt;
+    const peerId = this.peerId;
     void this.peer
       ?.send(JSON.stringify({ kind: 'confirm', role: this.role, tag: bytesToHex(tag) }))
-      .catch((err) => this.onConfirmFailure(`key-confirmation: failed to send tag (${errText(err)})`));
+      .catch((err) => {
+        // A send that fails late belongs to the attempt that made it, not to the one after it.
+        if (peerId && this.pairingIsStill(attempt, peerId)) {
+          this.onConfirmFailure(`key-confirmation: failed to send tag (${errText(err)})`);
+        }
+      });
     this.tryVerifyConfirmation(); // the peer's tag may already be waiting (order-independent)
   }
 
@@ -2326,6 +2354,18 @@ export class SessionController {
     this.peerConfirmTag = null;
     this.confirmSettled = false;
     this.clearConfirmTimeout();
+    this.forgetAttemptFrames();
+  }
+
+  /**
+   * What a peer put on the channel of a failed, never-authenticated attempt is that peer's, and goes
+   * with it: a held `path-attest` would otherwise be replayed into the NEXT pairing and decide its
+   * path verdict (the next peer's own frame then ignored), a held `enroll-*` would be replayed into
+   * its enrollment. The attestation state goes too.
+   */
+  private forgetAttemptFrames(): void {
+    this.clearPathAttest();
+    this.pendingEnrollFrame = null;
   }
 
   /**
@@ -3072,7 +3112,7 @@ export class SessionController {
    * per attempt (the words and link teardown paths both land here, and a mismatch is followed by the
    * channel closing).
    */
-  private onInviteAttemptFailure(reason: string): void {
+  private onInviteAttemptFailure(reason: string, peerGone = false): void {
     const invite = this.invite;
     if (!invite?.engaged || this.attemptResolved) return;
     this.attemptResolved = true;
@@ -3087,7 +3127,7 @@ export class SessionController {
     this.pendingSecretWords = null;
     this.rendezvous = invite.word;
     this.dispatch(devActions.appendLog(`invite: attempt failed — ${reason}`));
-    if (this.countInviteFailure(peerId)) return;
+    if (this.countInviteFailure(peerGone ? null : peerId)) return;
     this.waitingInRoom = true;
     this.hooks.onAttemptFailed?.();
   }
@@ -3142,7 +3182,8 @@ export class SessionController {
    * The coordinator mutes what the dispose projects.
    */
   closeQuietly(): void {
-    if (this.isCreator && !this.inviteOrigin) this.signaling?.destroyRoom(); // an invite's: in dispose
+    // The 4-digit room's code goes at once; an invite's names go in dispose; nothing else is destroyed.
+    if (this.isCreator && this.method === 'room' && !this.relayRetry) this.signaling?.destroyRoom();
     this.dispose();
   }
 
@@ -3310,6 +3351,7 @@ export class SessionController {
     this.signaling = null;
     this.selfId = null;
     this.rendezvous = null;
+    this.members.clear();
     this.dispatch(connectionActions.rosterSet([]));
     void this.takeReconnectRendezvous();
   }
@@ -3342,6 +3384,7 @@ export class SessionController {
     this.peer = null;
     this.clearPendingPeerSignals();
     this.pendingReconnectFrames = [];
+    this.forgetAttemptFrames();
     this.peerId = null;
     this.peerAsksRelay = false;
     this.role = null;
@@ -4470,7 +4513,7 @@ export class SessionController {
    */
   closeOnPageHide(): void {
     this.peer?.close();
-    if (this.inviteOrigin && this.isCreator) this.signaling?.destroyRoom(); // both names, now
+    if (this.invite && this.isCreator) this.signaling?.destroyRoom(); // both names, now
     this.signaling?.close();
   }
 
@@ -4486,13 +4529,14 @@ export class SessionController {
     this.peer?.close();
     // An invite's names are freed by `destroy` at once, by a plain close only once the server has
     // seen it — so the destroy goes first (README § Invite — one link and one set of words for one receiver).
-    if (this.inviteOrigin && this.isCreator) this.signaling?.destroyRoom();
+    if (this.invite && this.isCreator) this.signaling?.destroyRoom();
     this.signaling?.close();
     this.peer = null;
     this.clearPendingPeerSignals();
     this.signaling = null;
     this.selfId = null;
     this.peerId = null;
+    this.members.clear();
     this.isCreator = false;
     this.established = false;
     this.channelOpen = false;

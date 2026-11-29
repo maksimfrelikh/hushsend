@@ -141,7 +141,7 @@ be verified without a reference hash.
 
 **Feature-complete and deployed.** All four methods, the codeless reconnect, the mesh lobby, TURN,
 light/dark, the designed screen set (English only for now; the RU table is kept, the switch
-hidden), and the deployment are built and live. **540 vitest tests** (2026-11-29, with the invite core —
+hidden), and the deployment are built and live. **557 vitest tests** (2026-11-29, with the invite core and its review fixes —
 § Invite — one link and one set of words for one receiver; the client; the signaling
 server's own run in its repository) and a
 Playwright e2e suite — **69 cases per engine: 68 run on chromium, 64 on firefox, 63 on webkit** (2026-11-23) (the
@@ -158,7 +158,8 @@ host: 207 of 207 with the rule and the first review's fixes in, the 12 baselines
 scenes recorded there; the second review's fixes touch no screen. On 2026-11-29, with the invite core
 in and the hush-signaling-server pin moved to its invite / `kick` commit, on the owner's Mac: vitest
 540 of 540, the chromium e2e 67 passed and 2 skipped (no UI changed, so the axe and screenshot gates
-were not re-run).
+were not re-run); after the review fixes the same day, vitest 557 of 557 and the chromium e2e again
+67 passed, 2 skipped.
 Refresh them here whenever the suite grows.
 
 A second internal audit on **2026-09-12**, modelling a fully malicious signaling server rather than a
@@ -811,8 +812,11 @@ DataChannel. Our own `SignalingClient.close()` sets its `closed` flag, so it nev
 `onSignalingClose` — only the PEER observes a `peer-left`. The close is a **WS close ONLY** — there is
 **NO room-destroy / leave frame** (`close()` just closes the socket; `destroyRoom()` is a separate
 method, sent by a creator before its own close only where the room's names must go at once: the
-words and invite attempt caps, and the quiet close of a wait the coordinator lets go — § Invite —
-one link and one set of words for one receiver). The coordinator adds one thing at `connected`: in
+words and invite attempt caps; every close of an invite's room — the attempt cap, a pairing that
+cannot even resolve its role, the end of the session (`dispose`, `pagehide`) — but never a room
+an invite led to (the "Retry with relay" rendezvous is closed plainly); and the quiet close of a
+4-digit room the coordinator lets go — § Invite — one link and one set of words for one receiver).
+The coordinator adds one thing at `connected`: in
 the same call, before the pairing's own socket closes, it destroys and closes every other wait the
 page holds (`hooks.onEstablished`), so no signaling socket of this page is left open once a pairing
 is connected.
@@ -906,12 +910,19 @@ Three paths now do this, and they are the pattern to copy for a fourth:
 | frame | held in | replayed by |
 |---|---|---|
 | `enroll-*` | `pendingEnrollFrame` | `startEnrollment` (at settle) |
-| `path-attest` | `pendingPathAttest` | `startPathAttestation` |
+| `path-attest` | `pendingPathAttest` | `startPathAttestation` (dropped with a failed attempt — below) |
 | `reconnect-*` | `pendingReconnectFrames` | `onReconnectChannelOpen` (right after it sends our own hello) |
 
 The reconnect one was missing until 2026-09-17 and cost a 120 s stall on roughly 1 CI engine-matrix
 night in 5 — see [security-audits.md](docs/history/security-audits.md) ("Reconnect stalled at `pairing` for 120 s") for the full chain, including how it was finally proved with the
 DEV-only `?gateDelayMs=N` knob that makes the window deterministic.
+
+A held frame belongs to the attempt it arrived in. Before authentication anyone the server routed
+in can put frames on the channel, so a pairing that FAILS takes its held `path-attest` and
+`enroll-*` with it (`forgetAttemptFrames`, in every teardown that lets the side wait for another
+peer — a words or invite creator, a lobby pick, a reconnect wait). Until 2026-11-29 a failed
+joiner's `path-attest` stayed held and decided the verdict of the next, authenticated pairing, whose
+own frame was then ignored.
 
 **Corollary, learned the hard way: no branch on these paths may return silently.** A frame dropped for
 a good reason and a frame never sent look identical from the outside, and both end in a deadline with
@@ -972,8 +983,11 @@ PICKS whom to raise a 1:1 channel with.
   the peer we already engaged, is ignored). Then the normal pairing → SAS (reader/picker from the SAS
   material) → `connected` → transfer runs, for ANY pair including **joiner↔joiner**.
 - **Busy-reject**: a `pair-request` from a peer while we are already pairing/connected with a DIFFERENT
-  peer → we send that peer **`busy`**. The picker receiving `busy` tears down its half-started attempt
-  and **returns to the lobby** (`pairing → awaitingPeer`, room + roster intact) with a clear "X is busy"
+  peer → we send that peer **`busy`**. A `pair-request` from an id the server never announced in the
+  room (`peer-joined` / `welcome` always come first) starts nothing and is not answered. The picker
+  receiving `busy` tears down its half-started attempt
+  and **returns to the lobby** (`pairing | awaitingSas | confirming → awaitingPeer`, room + roster
+  intact, the SAS words cleared) with a clear "X is busy"
   notice (`connection.notice`) — a clean rejection, never a hang; it can pick someone else. The busy
   peer's own session is undisturbed (it drops the stray offer/commit via the `from !== peerId` gate).
 - **Lobby control frames** (`pair-request` / `busy`) are handled in `onSignal` BEFORE the 1:1
@@ -1272,7 +1286,10 @@ stage); the old create paths and screens run unchanged through the same object. 
 - **One counter, a kick, destroy at the cap.** Failures through either name count against the one
   invite. After each, the creator frees the seat (`kick`, the server closes the newcomer with 4013),
   puts the secret back in reserve and waits again with the SAME codes — a failed link attempt is no
-  longer the end of the invite, as it is of a plain link. At the cap: `destroy` (both names go at
+  longer the end of the invite, as it is of a plain link. A guest by the link that leaves before any
+  transport has ended its attempt too — counted, back to the same codes — even in Max privacy with
+  ICE under way, where a plain link reads it as the direct failure; ICE failing with the guest still
+  there stays that failure, with "Retry with relay". At the cap: `destroy` (both names go at
   once), then the socket closes, and the failure reason is the words creator's `attempts`.
 - **Old server.** A server from before invites answers the unknown `codeType` with a 4-digit room.
   `welcome.room` that is not a word of the list is refused at once and the socket closed
@@ -1296,7 +1313,9 @@ stage); the old create paths and screens run unchanged through the same object. 
   `pair-request` is answered `busy` (the refusal is in `onPairRequest`, through the hook), its own
   expiry or a lost socket changes only its part of the slice. Success closes it — destroyed and
   closed in the same call, before the invite's own socket closes (§ Signaling WS lifecycle); so does
-  every terminal failure of the invite. A failed attempt unpauses it: somebody in the room → the
+  every terminal failure of the invite. The room pairs ONLY as the session on screen: while it
+  waits, paused or not, its hook refuses every `pair-request` — one pairing on the page at a time.
+  A failed attempt unpauses it: somebody in the room → the
   invite is closed and the page is in the lobby as today; nobody → the invite waits again, same
   codes, same room number. Somebody entering the room while the invite only waits promotes the room
   the same way and closes the invite.
@@ -1309,9 +1328,11 @@ stage); the old create paths and screens run unchanged through the same object. 
   one-time work — the identity (one `SharedIdentity` for all controllers), the STUN cross-check, the
   storage sweeps — runs once, from `InviteCoordinator.boot`.
 - **Time and the server.** `INVITE_TTL_MS` = 600 s (DEV `?inviteTtlMs=N`), under the server's 630 s
-  for both rooms: then both waits are destroyed and closed and the block reads `expired`. A socket
-  that does not open, or a create the server closes with anything but 4010 (4005, 4011, …), reads
-  `lost` for that wait (`retryServer()` opens it again); 4012 `token taken` is tried once more with a
+  for both rooms, counted from the start of the generation: then both waits are destroyed and closed
+  and the block reads `expired`. A socket that does not open, or a create the server closes with
+  anything but 4010 (4005, 4011, …), reads `lost` for that wait; `retryServer()` makes it again,
+  inside the same generation and its same end — the wait that never went away was made at the
+  start, and a retry lengthens neither; 4012 `token taken` is tried once more with a
   new token and new secrets, then `lost`. The network check runs once per generation of codes
   (§ Network check).
 - **Tests.** `SessionController.invite.test.ts` (each name on its own path and secret, the refused and
@@ -2069,7 +2090,10 @@ peer's real address is only ever learned FROM the server. The relay filter (`rel
 
 So the claim moves onto a channel the attacker does not control, exactly as the DTLS fingerprint
 binding already does for identity. On `established` each side sends
-`{kind:'path-attest', addrs}` over the **authenticated** DataChannel (`startPathAttestation`) and
+`{kind:'path-attest', addrs}` over the **authenticated** DataChannel (`startPathAttestation`; one
+that arrives before this side settles is held for that pairing only, and a pairing that fails drops
+it — § Early frames and the channel-open window — so what is judged is the authenticated peer's own
+frame, which the server can neither read nor forge) and
 checks that the remote address ICE actually selected for it (`PeerConnection.selectedRemoteAddress`,
 from `getStats()`) appears in the peer's set (`pathVerdict`). An interposer's address is in neither
 peer's set, so it is named by the very peer it is impersonating. A forwarding attacker has two moves

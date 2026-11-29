@@ -97,6 +97,8 @@ export class InviteCoordinator {
   private natGeneration = 0;
   private nat: NatCheckResult | null = null;
   private ttlTimer: ReturnType<typeof setTimeout> | null = null;
+  /** When this generation's codes end (absolute ms): a wait made again inside it ends then too. */
+  private ttlDeadline = 0;
   private ttlFired = false;
   /** A create refused with 4012 `token taken` is tried once more, with a new token and new secrets. */
   private retriedTokenTaken = false;
@@ -136,6 +138,7 @@ export class InviteCoordinator {
     this.dispatch(inviteActions.reset());
     this.pair = this.spawn('pair');
     this.room = this.spawn('room');
+    this.ttlDeadline = Date.now() + inviteTtlMs();
     this.armTtl();
     this.startNatCheck();
     void this.pair.ctrl.createInviteSession();
@@ -174,6 +177,8 @@ export class InviteCoordinator {
       this.room = this.spawn('room');
       void this.room.ctrl.createRoomSession();
     }
+    // The generation's time is not lengthened by a retry: the wait that never went away was made at
+    // its start, and the one made again ends with it.
     this.armTtl();
   }
 
@@ -210,7 +215,9 @@ export class InviteCoordinator {
             onStartOver: () => this.onPairStartOver(child),
           }
         : {
-            onEngage: () => !(this.roomPaused && this.room === child),
+            // The room pairs only as the session on screen (the lobby). While it waits — paused or
+            // not — a pick from its socket starts nothing: one pairing on the page at a time.
+            onEngage: () => this.active === child.ctrl,
             onEstablished: () => this.onEstablished(child),
             onFailed: (reason, code) => this.onRoomFailed(child, reason, code),
           };
@@ -420,7 +427,7 @@ export class InviteCoordinator {
 
   private armTtl(): void {
     this.clearTtl();
-    this.ttlTimer = setTimeout(() => this.onTtl(), inviteTtlMs());
+    this.ttlTimer = setTimeout(() => this.onTtl(), Math.max(0, this.ttlDeadline - Date.now()));
   }
 
   private clearTtl(): void {
