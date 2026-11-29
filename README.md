@@ -42,6 +42,9 @@ duration is not the server's to know, for every method including reconnect. The 
 | **Words** | one public word from the EFF short list | **CPace PAKE** over 4 secret words (~41 bits), ≤10 attempts | reading a phrase aloud, over a call |
 | **Room** | 4-digit code → a **mesh lobby** (up to 8 peers, pick who to pair with) | **SAS** — asymmetric pick-from-3: one side reads its phrase, the other picks blind | a room of people, any pair including joiner↔joiner |
 
+"Invite someone" shows all four at once — the link, its QR, the words and the room — and whoever comes
+by any of them is the one you invited (§ Invite — one link and one set of words for one receiver).
+
 Paired once, two devices can **reconnect with no human step and no code**: tap *Reconnect* on both,
 in either order, and they meet at a rendezvous derived from the pairing secret they share. Each then
 proves it holds that secret before showing any identity key, and proves possession of the pinned
@@ -147,7 +150,7 @@ server's own run in its repository) and a
 Playwright e2e suite — **69 cases per engine: 68 run on chromium, 64 on firefox, 63 on webkit** (2026-11-23) (the
 silent-peer case needs CDP, and the two straight-into-Downloads cases apply only where the stream path
 does — desktop Chromium; the two site-storage cases skip on Playwright's WebKit, whose storage cannot
-write; plus 2 opt-in cases everywhere, the size ladder and the two-STUN cross-check), plus a 4-case
+write; plus 2 opt-in cases everywhere, the size ladder and the two-STUN cross-check), plus a 5-case
 phone profile and 5 cross-engine pairs — cover the protocol paths; the axe
 gate (`npm run test:a11y`, 152 checks) and the screenshot gate (`npm run visual`, 207 checks — on the
 deploy host, whose renders the baselines are) cover the screens. The counts were re-run 2026-11-23
@@ -159,7 +162,10 @@ scenes recorded there; the second review's fixes touch no screen. On 2026-11-29,
 in and the hush-signaling-server pin moved to its invite / `kick` commit, on the owner's Mac: vitest
 540 of 540, the chromium e2e 67 passed and 2 skipped (no UI changed, so the axe and screenshot gates
 were not re-run); after the review fixes the same day, vitest 557 of 557 and the chromium e2e again
-67 passed, 2 skipped.
+67 passed, 2 skipped. With the home and Invite screens (later on 2026-11-29, the owner's Mac):
+vitest 561 of 561, the chromium e2e 83 passed and 2 skipped, the phone profile 5 of 5 (two loopback
+STUN servers); the axe and screenshot gates were not re-run — their scenes still describe the old
+home, Share and words screens and are rewritten with the screenshot baselines in a later stage.
 Refresh them here whenever the suite grows.
 
 A second internal audit on **2026-09-12**, modelling a fully malicious signaling server rather than a
@@ -252,7 +258,8 @@ link and read the candidate pair ICE selected. Six cases, `tests/nat/nat.spec.ts
 - **control** — that lab with the one rule switched from symmetric back to endpoint-independent →
   connects. Without it a lab where nothing can connect would pass the second case.
 - **the network check** (§ Network check) — an invite behind each NAT of the second case, nobody
-  joins. Behind the symmetric NAT the Share screen shows `nat-warning`, and the check's connection
+  joins. Behind the symmetric NAT the waiting screen shows `nat-warning` (the Invite screen since
+  2026-11-29), and the check's connection
   was given two mappings on its router's address by the two STUN ports. Behind the
   endpoint-independent NAT there is no warning, that connection has one mapping, and each port
   answered a connection of its own — what the verdict `direct` is made of; the build is the production
@@ -1256,9 +1263,11 @@ generate / build / parse) + the link/qr branches in `SessionController`; no new 
 
 #### Invite — one link and one set of words for one receiver
 
-**Core only, since 2026-11-29** — no screen calls it yet (the home screen that will is the next
-stage); the old create paths and screens run unchanged through the same object. Code:
-`SessionController.createInviteSession` and the invite section after the link/qr one,
+**The only way to make codes, since 2026-11-29**: "Invite someone" on the home opens the Invite
+screen (`src/ui/screens/InviteScreen.tsx`) with the QR, the link, the five words and the 4-digit room
+at once — for now on every device; the desktop home with the codes on it is the next stage. The old
+create paths (a words session, a link session, a room on its own) and their screens are gone from the
+UI. Code: `SessionController.createInviteSession` and the invite section after the link/qr one,
 `src/core/invite/InviteCoordinator.ts`, `src/store/inviteSlice.ts`.
 
 - **One room, two names, two secrets.** `create=1&codeType=invite&room=<token>`: the client takes a
@@ -1296,16 +1305,18 @@ stage); the old create paths and screens run unchanged through the same object. 
   (`INVITE_UNSUPPORTED_REASON`).
 - **The coordinator.** The UI's `useSession()` is an `InviteCoordinator`, which holds several
   SessionControllers instead of doubling the fields of one: `pair` (the invite), `room` (the 4-digit
-  room, `createRoomSession`), `main` (every entry: a code, a link, the words, a QR, Reconnect, and the
-  old create paths) and `active` — the one `connection` follows. The session calls go to `active`;
-  the privacy mode and the page-hide close go to every controller. New: `startInvite()`,
-  `cancelInvite()`, `newCodes()`, `retryServer()`, `cancelAttempt()`.
+  room, `createRoomSession`), `main` (every entry: a code, a link, the words, a QR, Reconnect) and
+  `active` — the one `connection` follows. The session calls go to `active`; the privacy mode and the
+  page-hide close go to every controller. The UI's calls: `startInvite()`, `cancelInvite()`,
+  `newCodes()`, `retryServer()`, `cancelAttempt()`, the joins, Reconnect; "New words" on a failure
+  screen (`regenerate`) ends the session and opens a new invite — the coordinator has no other create
+  path.
 - **The lens.** Each waiting controller dispatches through a lens: what it projects goes to the
   `invite` slice (the codes, the room's roster, the attempt counter, `nat`), the rest — its reset,
   its failure, its dispose — is dropped, so `connection.status` stays `idle` while only waiting and a
   wait that is let go cannot reset the session on screen. The `invite` slice holds the link (with
-  S in its fragment) and the five words, as `connection.credential` does on the Share and Words
-  screens — the creator's own screen, never the server.
+  S in its fragment) and the five words for the Invite screen — the creator's own screen, never the
+  server.
 - **Promotion.** An attempt through the invite promotes it in the controller's own stack
   (`hooks.onEngage`): the coordinator replays the legal chain into `connection` (`createStarted` →
   `roomReady`, as `words` or `link`) and the controller's own `pairingStarted` follows — no new FSM
@@ -1335,14 +1346,31 @@ stage); the old create paths and screens run unchanged through the same object. 
   start, and a retry lengthens neither; 4012 `token taken` is tried once more with a
   new token and new secrets, then `lost`. The network check runs once per generation of codes
   (§ Network check).
+- **The screen.** `idle` shows the Invite screen while the code block (`codesBlockState`) is not
+  `none` — being made, ready, expired or lost — and the home otherwise (`screens/index.tsx`); an
+  attempt through the invite holds the Invite screen as every screen is held, and a failed one comes
+  back to it with the same codes and the counter (`invite.attempts`) in its reserved line. Every
+  place is reserved while a part is being made (the QR box, the link's line, five word rows, the
+  number), so nothing jumps when the codes arrive. The two parts end independently: either part
+  `expired` → the block reads "These codes expired" with "New codes" (`newCodes`) — they share one
+  deadline, so half a block would only be about to die; both down → "Lost the connection to the
+  server" with "Try again" (`retryServer`); one part lost while the other is up → the other stays
+  usable and the lost one says so in its own place, with "Try again" for it alone. Back is
+  `cancelInvite`. The network check's verdict for the codes (`invite.nat`) is a short line under the
+  title with an info button; the full text opens in an inverted popover (`components/NatNotice.tsx`,
+  the kit's `useFocusTrap`). The time left is never shown.
 - **Tests.** `SessionController.invite.test.ts` (each name on its own path and secret, the refused and
   counted `via`, both closed checks, one counter with a kick after each failure, destroy before close
-  at the cap, the old server, a lie about `via` either way, the schema) and
+  at the cap, the old server, a lie about `via` either way, the schema, a mismatch whose channel
+  closes inside the teardown counted once) and
   `invite/InviteCoordinator.test.ts` (the winner and the quiet loser with no `connection/reset`, the
   paused room answering `busy`, no socket left at `connected`, a terminal failure, back to the same
   codes or on to the lobby, the room promoted, the TTL, `lost`, 4012, entries and a link while waiting,
-  the mode to every controller, one network check per generation, the page's work once, `pagehide`),
-  over the hub in `src/core/testing/fakeTransport.ts`.
+  the mode to every controller, one network check per generation, the page's work once, `pagehide`,
+  "New words" opening a new invite), over the hub in `src/core/testing/fakeTransport.ts`. End to end:
+  `tests/e2e/invite.spec.ts` (the words and the link as one invite with one counter, the same codes
+  after a failed attempt, the room's lobby ending the invite, a 1:1 success ending the room, Back,
+  expiry and "New codes", `busy` from the room during an attempt) and `tests/e2e/home.spec.ts`.
 
 ### Crypto
 
@@ -2046,10 +2074,11 @@ attestation: it refuses nothing and never changes the mode.
   reset of a waiting controller reaches; it follows a wait into `connection.nat` when that wait
   becomes the session, and a switch to Max privacy while codes are up starts it if the generation has
   not had it.
-- **Projection.** `connection.nat` (`{ verdict, ipv6 }`). Only `symmetric` reaches the screen:
-  `NatWarning` (testid `nat-warning`) under the title of the Share, code-words, lobby and reconnect-wait
-  screens and on the Connecting screen's key-agreement stage — the joiner's only screen before the
-  failure; and `FailedScreen`'s direct variant then names this network as the reason
+- **Projection.** `connection.nat` (`{ verdict, ipv6 }`), and `invite.nat` while only the codes wait.
+  Only `symmetric` reaches the screen: on the Invite screen as a short line under the title with an
+  info button whose popover holds the full text (`NatNotice`, testid `nat-warning`); `NatWarning` (the
+  same testid) under the title of the lobby and the reconnect wait and on the Connecting screen's
+  key-agreement stage — the joiner's only screen before the failure; and `FailedScreen`'s direct variant then names this network as the reason
   (`directFailSymmetric`) and drops the Mac Local Network hint, which is about another cause. `ipv6`
   adds one sentence to the warning: a pair with IPv6 on both sides can connect whatever the IPv4 NAT does.
 - **The second destination** is a build-time value from [`build-env.sh`](deploy/build-env.sh), today the
@@ -2162,14 +2191,17 @@ self-hosted zxing-wasm decoder) everywhere else (iOS Safari, Firefox) — the po
 native detector itself, so the choice is ours (measured 2026-09-27). **Runtime fallback inside the detector**
 (`withZxingFallback`): the first native `detect()` that THROWS (an empty frame is not a throw) loads the
 ponyfill, switches to it for the session and retries that frame — on Android the native detector lives in
-Google Play Services and can be absent or broken, and ScanScreen swallows per-frame errors, so the fallback
-cannot live there. The ponyfill is **lazily imported**: its WASM never loads unless a scan needs it. Unit:
+Google Play Services and can be absent or broken, and the scanner counts per-frame errors without
+reading them, so the fallback cannot live there. The ponyfill is **lazily imported**: its WASM never loads unless a scan needs it. Unit:
 `zxingWasm.test.ts` (the choice + the fallback with fakes, next to the ABI gate). **Verified live** (`b73651d`, Chrome
 154, fake camera): native detector, connected 1.1 s after the scan tap, no ponyfill chunk and no `.wasm`
 requested; with `BarcodeDetector` hidden the ponyfill + the self-hosted `.wasm` loaded and it connected the same. The
 owner then scanned by hand on the Pixel 5 and the iPhone 15: works on both (which decoder ran on the Pixel
-was not observed). Camera denial/absence falls back to a paste-the-link
-input (`src/ui/screens/ScanScreen.tsx`).
+was not observed). The scanner is the viewfinder that opens in place of "Scan a QR code" on the home
+(`src/ui/components/Scanner.tsx`, since 2026-11-29); the camera is asked for only then. No camera, a
+refusal, a decoder that cannot load, or one that throws on `SCAN_ERRORS_IN_A_ROW` (30) frames in a row:
+the box keeps its size and says "Camera unavailable — paste the link above instead." — the link field
+is above it on the same screen.
 - **Self-hosted WASM (no CDN — step 6e):** the zxing reader `.wasm` (the decoder on every engine)
   is **vendored into the build** and served from our OWN origin — it is NEVER fetched
   from a third-party CDN. `barcode-detector@3.2.0`'s default Emscripten `locateFile` would pull
@@ -2184,14 +2216,14 @@ input (`src/ui/screens/ScanScreen.tsx`).
   3.1.3 / 3.2.2 from 2026-10-02 and 3.1.0 / 3.2.0 before) so the import resolves independent of hoisting. `zxingWasm.test.ts` tests the
   wired `locateFile` (resolves to a same-origin asset, never jsdelivr/fastly) AND, since 2026-10-02, is
   the **ABI gate**: it instantiates the ponyfill's glue with the vendored `zxing_reader.wasm` in Node and
-  decodes a real hushsend-link QR, so a glue/wasm version drift fails `vitest` instead of production. ScanScreen calls `createQrDetector()` instead of
+  decodes a real hushsend-link QR, so a glue/wasm version drift fails `vitest` instead of production. The scanner calls `createQrDetector()` instead of
   constructing the ponyfill detector directly. **CSP consequence:** `connect-src` no longer lists any
   CDN (see [Deploy](#deploy--the-frontend-and-nginx)).
 - **⚠️ Version-coupling — re-check the `zxing-wasm` pin on every `barcode-detector` bump. THIS BIT ON
   2026-10-01:** a dependency refresh (`c5f6e94`) moved `barcode-detector` to 3.2.2 within its `^` range —
   glue zxing-wasm 3.1.3, 78 imports — while the exact pin kept vendoring the 3.1.0 reader (80 imports);
   the live site's scanner then died on every frame with `LinkError: Import #78 "a" "ya": function import
-  requires a callable`, swallowed by ScanScreen's per-frame `catch`, on desktop Chrome and on a Pixel 5
+  requires a callable`, swallowed by the scanner's per-frame `catch` of the time, on desktop Chrome and on a Pixel 5
   alike, with `tsc` / `vite build` / the e2e all green (found by the 2026-10-02 handset pass, test plan
   A2/B3). The vitest ABI gate above now catches it; the rule still stands. Our direct
   `zxing-wasm` pin MUST stay equal to the version `barcode-detector` inlines internally: at scan
@@ -2217,9 +2249,11 @@ consumer's pin is in the consumers table of the kit's own notes. Bumping the pin
 change travels live in the kit's own notes; its `README.md` is the consumer contract.
 - **The reference is the design canvas** (the owner's, not public; implemented 2026-09-26).
   Its `project/canvas.json` places the boards,
-  `project/<Name>.dc.html` is one board (Main, HomeEmpty, Method, Share, Scan*, WordsRead*, WordsEnter*,
-  Lobby*, SasReader*, SasPicker, Connecting, ReconnectWait, Transfer*, Failed*, KeyChanged; Dark /
-  Desktop / Tablet / Stress / Zoom suffixes are the same screens at other themes and widths),
+  `project/<Name>.dc.html` is one board (HomeV2* and Invite* — accepted 2026-11-29, they replace Main,
+  HomeEmpty, Method, Share, Scan* and WordsEnter*, which stay on the canvas marked superseded; the note
+  `v2rules` in `canvas.json` holds their behaviour; then WordsRead*, Lobby*, SasReader*, SasPicker,
+  Connecting, ReconnectWait, Transfer*, Failed*, KeyChanged; Dark / Desktop / Tablet / Stress / Zoom
+  suffixes are the same screens at other themes and widths),
   `Components` names the kit token for every element, `Checks` is the per-screen WCAG 2.2 AA table.
   **Take composition, hierarchy, states and copy from the boards; take every VALUE (colour, type,
   spacing rhythm, radius, motion) from the kit's tokens, never from the artboards** (kit rule 6).
@@ -2299,21 +2333,39 @@ change travels live in the kit's own notes; its `README.md` is the consumer cont
   to the next one, a longer one showed the Connecting screen for 500–650 ms, and "Verifying…" (2–20 ms
   stages) never appeared. Only the DISPLAY lags: the FSM,
   the store and `data-testid="status"` are untouched, and `connected` is shown only while the status
-  is `connected`. Visual scenes that end in a stage wait for the Connecting screen; the held looks are
-  the `method-held` / `share-held` / `sas-picker-held` scenes (DEV knob `__HUSHSEND_SCREEN_HOLD_MS__`).
+  is `connected`. The home holds its parts itself (`Screen holdSelf`, `<Held>`, the same look) and
+  leaves out the Cancel of the entry that started — live while everything else is held, it cancels
+  the attempt (`cancelAttempt`) back to the home as it was; `inert` is inherited, so it cannot sit in a
+  held element. Once the Connecting screen takes over there is no Cancel, as before. Visual scenes that
+  end in a stage wait for the Connecting screen; the held looks are the `sas-picker-held` scene and,
+  until the screenshot gate is rewritten for the new home, the stale `method-held` / `share-held`
+  (DEV knob `__HUSHSEND_SCREEN_HOLD_MS__`).
 - **Screen set (the decisions taken with the owner — do not relitigate):** base width 375, breakpoints
-  680 (top bar 56 → 64, gutter 20 → 34) and 1440 (gutter 72). Link and QR are ONE screen (Share: QR +
-  link + Copy + Share); no "Waiting for your peer…" copy anywhere, waiting is implied — the one line a
-  waiting screen can gain is the network check's warning (§ Network check). Home: h1, the
-  Max privacy / Reliable two-word radio group with a one-line description, Invite someone, the room
-  code form, Enter code words / Scan a QR code, a Reconnect section (paired devices, per-device
-  Reconnect + a per-device × that forgets every pin of that peer — `recentDevices.forgetDevice` — and
-  the global "Forget pinned devices"), then "About privacy and security" as collapsible details. Room
+  680 (top bar 56 → 64, gutter 20 → 34) and 1440 (gutter 72). No "Waiting for your peer…" copy
+  anywhere, waiting is implied — the one line a waiting screen can gain is the network check's
+  warning (§ Network check). Home (since 2026-11-29, the same on every device for now): h1, the Max
+  privacy / Reliable two-word radio group with a one-line description, then the join block in this
+  order — "Room code" over the four digits and Join; the link field with Paste inside it (only where
+  the page may read the clipboard; a valid link from Paste joins at once, a typed one waits for Join,
+  an invalid one is named in the line under the field and Paste becomes Clear); "Enter code words"
+  and "Scan a QR code", each REPLACED in place by its five fields or its viewfinder and collapsed by
+  Cancel, one closing the other — then Invite someone, a Reconnect section only with a paired device
+  (per-device Reconnect + a per-device × that forgets every pin of that peer —
+  `recentDevices.forgetDevice` — and the global "Forget pinned devices"; no title and no empty state
+  without one), then "About privacy and security" as collapsible details. Messages sit in reserved
+  20px lines (under the link field, under the word fields, inside the viewfinder) and never move the
+  layout. Invite: the QR (220px, the room beside it, centred on it) with the link, Copy link and Share
+  (Share only where `navigator.share` exists), then "Read these words aloud", the failed-attempts line
+  and the five numbered words in two columns, then Back; from 680 the QR, link and buttons on the left
+  and the words large on the right with the room under them, in a 700px column (§ Invite has the
+  states). Room
   lobby: the 4-digit code is the hero, Copy code, the roster ROWS are the tap targets, the busy reply is
-  a one-time notice line above the roster (role=alert). Code words: read = five numbered mono words,
-  the attempt line after a wrong guess, NO copy button (spoken, never pasted); enter = five fields with
-  a listbox of up to three prefix matches on touch and inline completion (Enter / Tab) on pointer,
-  "No matching word" under the active field, Connect enabled at five words. SAS reader: the phrase is
+  a one-time notice line above the roster (role=alert). Code words: read = five numbered mono words on
+  Invite, the attempt line, NO copy button (spoken, never pasted); enter = five fields with a listbox
+  of up to three prefix matches on touch and inline completion (Enter / Tab) on pointer, the alert
+  glyph inside a field whose letters begin no word (`aria-invalid`) and one line under the fields that
+  names them ("Words 2 and 4: no matching word"), NO Connect button — the join starts by itself, once
+  per set, when the fifth field holds a list word. SAS reader: the phrase is
   the largest text in the app and the sentence "Only continue once you have HEARD your peer say these
   words back." sits directly above the confirm button (the only gate on this side); picker: three
   phrase cards as buttons with aria-pressed, selected = inversion. Transfer: the only happy-path status
@@ -2343,9 +2395,9 @@ change travels live in the kit's own notes; its `README.md` is the consumer cont
   `en`, new strings get `en` only, and the header shows no EN|RU switch until the Russian half is
   complete (§ Deferred). Copy is the owner's placeholder, taken from the boards as-is.
 - For focus-trap, scroll-lock, and copy-to-clipboard use the kit's hooks/utilities — do not reimplement.
-  `copyToClipboard` imports from the root `stark-ui-kit` entry (the only kit JS this app uses today);
-  `useFocusTrap` / `useScrollLock` live on `stark-ui-kit/react` — import them from there when a screen
-  needs them (no dialog exists in the app today).
+  `copyToClipboard` imports from the root `stark-ui-kit` entry;
+  `useFocusTrap` / `useScrollLock` live on `stark-ui-kit/react` — the network warning's popover on the
+  Invite screen uses `useFocusTrap` (the one dialog in the app).
 - **Gates** before a UI change is done — the e2e, the axe gate (`tests/a11y/`) and the screenshot gate
   (`visual/`): § Before a change is done.
 
@@ -3085,7 +3137,8 @@ IPH (or AND-1) on **LTE with Wi-Fi off**, MacBook on the home Wi-Fi.
       here…"**. (2) Open that link on the Mac (home Wi-Fi, Max privacy): the Mac shows NO warning while
       it connects; both sides end on "Couldn't connect directly", and the phone's screen names its
       network as the reason ("…a different address for every destination…"), the Mac's does not.
-      (3) **The control:** the same phone on the **home Wi-Fi** shows NO warning on the Share screen.
+      (3) **The control:** the same phone on the **home Wi-Fi** shows NO warning on the waiting
+      screen (Invite since 2026-11-29; the Share screen then).
       Safari on an iPhone asks every STUN server from one socket
       ([2026-11-23 run](docs/test-runs/2026-11-23.md)), so a warning there is a fault of the check, not
       of the phone: record it with a screenshot. (4) Phone on cellular as the
@@ -3283,8 +3336,8 @@ delivery (§ The road to "yes"); path attestation and the STUN operator (§ Secu
   rule: a PRIVATE selected remote address that the peer did not attest (WebKit hides its private
   addresses behind mDNS) → `unknown`, not `mismatch`; a remote server cannot sit at a private address.
 - Transfer screen: speed and time left, in whole minutes, "less than a minute" at the end.
-- QR scanner that throws on every frame looks alive (ScanScreen's `catch {}`): after N consecutive
-  errors show "scanner unavailable — paste the link"; plus an e2e through Chromium's fake camera (y4m).
+- QR scanner: an e2e through Chromium's fake camera (y4m). (The scanner that throws on every frame no
+  longer looks alive since 2026-11-29 — § QR.)
 - Units: the RAM cap is 200 MB = 200 000 000 bytes, and sizes are shown in decimal MB / GB (today MiB
   values carry an "MB" label: the cap was 209 715 200 B, a 250 000 000 B file read "238 MB").
 - `/.well-known/security.txt` — the owner fills it in before the release (today that path is answered

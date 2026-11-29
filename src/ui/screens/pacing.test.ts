@@ -72,7 +72,7 @@ function replay(
 }
 
 describe('screen pacing — the measured timelines', () => {
-  it('a direct connection never shows the Connecting screen: the Share screen is held, then Transfer', () => {
+  it('a direct connection never shows the Connecting screen: the waiting screen is held, then Transfer', () => {
     // creator on one LAN (live, 2026-09-28): pairing 27–40 ms, confirming 1–3 ms
     expect(
       replay('awaitingPeer', [
@@ -87,7 +87,7 @@ describe('screen pacing — the measured timelines', () => {
     ]);
   });
 
-  it('`creating` (37–155 ms) no longer flashes between the method picker and the Share screen', () => {
+  it('`creating` (37–155 ms) no longer flashes between the screen that started it and the next one', () => {
     expect(
       replay('idle', [
         [500, 'creating'],

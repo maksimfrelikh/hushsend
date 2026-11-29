@@ -1,78 +1,270 @@
-import { useCallback, useEffect, useState, type KeyboardEvent, type ReactElement } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactElement,
+} from 'react';
 import { useSession } from '../SessionProvider';
 import { usePrefs, useT } from '../prefs';
 import {
   Screen,
+  ScreenBusy,
   Space,
-  Grow,
   Pill,
   TextLink,
-  BackLink,
   IconButton,
   Collapsible,
   Glyph,
+  Held,
 } from '../ui';
 import { WordPicker } from '../components/WordPicker';
-import { ScanScreen } from './ScanScreen';
+import { LinkField } from '../components/LinkField';
+import { Scanner } from '../components/Scanner';
 import { loadRecentDevices, deviceLabel, forgetDevice } from '../recentDevices';
 import { useAppDispatch } from '../../store/hooks';
 import { historyActions } from '../../store/historySlice';
 import type { PinEntry } from '../../core/keystore';
+import type { ParsedLink } from '../../core/link/link';
 
-type View = 'landing' | 'method' | 'wordsJoin' | 'scan';
+/** What started the entry the screen is held for — where its Cancel sits. */
+type Entry = 'code' | 'link' | 'words' | 'scan' | 'reconnect';
 
 /**
- * The idle home. A self-contained pre-session flow (no router): landing → method picker (the
- * "Invite someone" create paths), landing → words receive, landing → QR scan. Joining by code,
- * reconnecting to a paired device (one tap, no code) and the Max privacy / Reliable mode all live on
- * the landing. Every action calls a SessionController method, which moves the FSM off `idle` and
- * hands the screen to the router.
+ * The idle home: the title, Max privacy / Reliable, the block that joins somebody else's invite — in
+ * this order: the room code, the link, the code words, the scanner — then "Invite someone" (the
+ * Invite screen: screens/InviteScreen.tsx), Reconnect (only with a paired device) and About. Every
+ * action calls the coordinator (`useSession()`), which moves the FSM off `idle` and hands the screen
+ * to the router.
+ *
+ * "Enter code words" and "Scan a QR code" each REPLACE their own button in place — five word fields,
+ * or the viewfinder — and collapse with Cancel; opening one closes the other. The camera is asked
+ * for only when the viewfinder opens. Messages sit in reserved lines (under the link field, under the
+ * word fields, inside the viewfinder), so nothing moves but what a person opened.
+ *
+ * Starting an entry holds the screen as every screen is held (screens/pacing.ts: `inert`, the
+ * disabled look) — EXCEPT the Cancel of that entry, which stays live and cancels the attempt
+ * (`cancelAttempt`) back to this screen as it was. `inert` is inherited, so this screen holds its parts
+ * itself (Screen `holdSelf`, <Held>) and leaves that one Cancel outside them: in the link field in
+ * place of Paste (also for a link opened from the address bar), under the word fields, under the
+ * viewfinder, and in place of the room code's Join.
  */
 export function HomeScreen(): ReactElement {
   const session = useSession();
   const t = useT();
-  const [view, setView] = useState<View>('landing');
+  const busy = useContext(ScreenBusy);
+  const [panel, setPanel] = useState<'none' | 'words' | 'scan'>('none');
+  const [entry, setEntry] = useState<Entry | null>(null);
+  // Remounting the entry parts is how "back as it was" empties them (the code, the link, the words).
+  const [generation, setGeneration] = useState(0);
 
-  if (view === 'method') {
-    return <MethodView onBack={() => setView('landing')} />;
-  }
-  if (view === 'wordsJoin') {
-    return (
-      <Screen>
-        <h2 className="hs-h2">{t('pakeTitle')}</h2>
-        <Space h={24} />
-        <WordPicker
-          onJoin={(words) => void session.joinWordsSession(words)}
-          onBack={() => setView('landing')}
-        />
-      </Screen>
-    );
-  }
-  if (view === 'scan') {
-    return <ScanScreen onBack={() => setView('landing')} />;
-  }
+  // An entry ends (the screen is no longer held): forget which one it was.
+  useEffect(() => {
+    if (!busy) setEntry(null);
+  }, [busy]);
+
+  // The one live Cancel while held: the entry's own, or the link field's for a link that came from
+  // the address bar (no entry of ours). Reconnect has none: its wait screen has Back.
+  const live: Entry | null = busy ? (entry ?? 'link') : null;
+
+  const cancel = (): void => {
+    session.cancelAttempt();
+    setPanel('none');
+    setEntry(null);
+    setGeneration((g) => g + 1);
+  };
+
+  const joinLink = (link: ParsedLink, method: 'link' | 'qr'): void => {
+    setEntry(method === 'qr' ? 'scan' : 'link');
+    void session.joinLinkSession(link.rendezvous, link.secret, method);
+  };
+
   return (
-    <LandingView
-      onInvite={() => setView('method')}
-      onWords={() => setView('wordsJoin')}
-      onScan={() => setView('scan')}
-    />
+    <Screen holdSelf>
+      <Held>
+        <h1 className="hs-h1">{t('homeTitle')}</h1>
+        <Space h={32} />
+        <ModeControl />
+      </Held>
+      <Space h={10} />
+
+      <div key={`code-${generation}`}>
+        <CodeEntry
+          cancelLive={live === 'code'}
+          onJoin={(code) => {
+            setEntry('code');
+            void session.joinRoomSession(code);
+          }}
+          onCancel={cancel}
+        />
+      </div>
+      <Space h={10} />
+      <div key={`link-${generation}`}>
+        <LinkField
+          cancelLive={live === 'link'}
+          onCancel={cancel}
+          onJoin={(link) => joinLink(link, 'link')}
+        />
+      </div>
+      <Space h={6} />
+
+      {panel === 'words' ? (
+        <div key={`words-${generation}`}>
+          <WordPicker
+            onComplete={(words) => {
+              setEntry('words');
+              void session.joinWordsSession(words);
+            }}
+          />
+          <PanelCancel live={live === 'words'} onClick={live === 'words' ? cancel : () => setPanel('none')} testId="words-cancel-btn" />
+        </div>
+      ) : (
+        <Held>
+          <Pill block testId="enter-words-btn" onClick={() => setPanel('words')}>
+            {t('orWords')}
+          </Pill>
+        </Held>
+      )}
+      <Space h={10} />
+      {panel === 'scan' ? (
+        <div>
+          <Held>
+            <Scanner onLink={(link) => joinLink(link, 'qr')} />
+          </Held>
+          <PanelCancel live={live === 'scan'} onClick={live === 'scan' ? cancel : () => setPanel('none')} testId="scan-cancel-btn" />
+        </div>
+      ) : (
+        <Held>
+          <Pill block testId="scan-qr-btn" onClick={() => setPanel('scan')}>
+            <Glyph name="scan" size={18} />
+            {t('scanQr')}
+          </Pill>
+        </Held>
+      )}
+
+      <Held>
+        <Space h={32} />
+        <Pill variant="primary" block testId="invite-btn" onClick={() => session.startInvite()}>
+          {t('inviteBtn')}
+        </Pill>
+        <PairedDevices
+          onReconnect={(id) => {
+            setEntry('reconnect');
+            void session.reconnectTo(id);
+          }}
+        />
+        <About />
+      </Held>
+    </Screen>
   );
 }
 
-function LandingView({
-  onInvite,
-  onWords,
-  onScan,
+/** The Cancel under the word fields / the viewfinder: collapses the panel, or — the one live control
+ *  while the screen is held for this entry — cancels the attempt. Held like the rest otherwise. */
+function PanelCancel({
+  live,
+  onClick,
+  testId,
 }: {
-  onInvite: () => void;
-  onWords: () => void;
-  onScan: () => void;
+  live: boolean;
+  onClick: () => void;
+  testId: string;
 }): ReactElement {
+  const t = useT();
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (live) ref.current?.querySelector('button')?.focus();
+  }, [live]);
+  const link = (
+    <TextLink testId={testId} onClick={onClick}>
+      {t('cancel')}
+    </TextLink>
+  );
+  return <div ref={ref}>{live ? link : <Held>{link}</Held>}</div>;
+}
+
+/** "Room code" over the four digits and Join. While the join is held, Join's place is Cancel. */
+function CodeEntry({
+  onJoin,
+  cancelLive,
+  onCancel,
+}: {
+  onJoin: (code: string) => void;
+  cancelLive: boolean;
+  onCancel: () => void;
+}): ReactElement {
+  const t = useT();
+  const [code, setCode] = useState('');
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (cancelLive) cancelRef.current?.focus();
+  }, [cancelLive]);
+  const digits = (v: string): string => v.replace(/\D/g, '').slice(0, 4);
+  const ok = /^\d{4}$/.test(code);
+  const join = (): void => {
+    if (ok) onJoin(code);
+  };
+  return (
+    <>
+      <Held>
+        <label className="hs-label hs-field-label" htmlFor="hs-room-code">
+          {t('roomCodeLabel')}
+        </label>
+      </Held>
+      <form
+        className="hs-form-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          join();
+        }}
+      >
+        <Held grow>
+          <input
+            id="hs-room-code"
+            className="hs-input hs-input--code"
+            value={code}
+            onChange={(e) => setCode(digits(e.target.value))}
+            placeholder="————"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            maxLength={4}
+            aria-label={t('roomCodeAria')}
+            data-testid="room-sas-input"
+            autoComplete="off"
+          />
+        </Held>
+        {cancelLive ? (
+          <Pill ref={cancelRef} testId="code-cancel-btn" onClick={onCancel}>
+            {t('cancel')}
+          </Pill>
+        ) : (
+          <Held inline>
+            <Pill
+              type="submit"
+              variant={ok ? 'primary' : 'secondary'}
+              testId="join-room-sas-btn"
+              disabled={!ok}
+            >
+              {t('joinBtn')}
+            </Pill>
+          </Held>
+        )}
+      </form>
+    </>
+  );
+}
+
+/**
+ * Reconnect is SYMMETRIC and codeless: each side taps Reconnect on the other's row, both derive the
+ * same rendezvous from the pairing secret and meet there. Nothing to type. The section exists only
+ * once a device has been pinned — no title and no empty state without one.
+ */
+function PairedDevices({ onReconnect }: { onReconnect: (pairingId: string) => void }): ReactElement | null {
   const session = useSession();
   const t = useT();
   const dispatch = useAppDispatch();
-  const [joinCode, setJoinCode] = useState('');
   // Paired devices are read from the keystore (the source of pins), not from localStorage.
   const [devices, setDevices] = useState<PinEntry[]>([]);
   const [confirmForget, setConfirmForget] = useState(false);
@@ -87,12 +279,6 @@ function LandingView({
   }, []);
   useEffect(refreshDevices, [refreshDevices]);
 
-  const digits = (v: string): string => v.replace(/\D/g, '').slice(0, 4);
-  const joinOk = /^\d{4}$/.test(joinCode);
-  const join = (): void => {
-    if (joinOk) void session.joinRoomSession(joinCode);
-  };
-
   const onForgetAll = (): void => {
     void session.resetIdentity(); // wipes keystore pins (+ regenerates identity)
     dispatch(historyActions.forgotten()); // and the in-memory (session-only) transfer history
@@ -103,129 +289,72 @@ function LandingView({
     void forgetDevice(d.peerPublicKey).then(refreshDevices);
   };
 
+  if (devices.length === 0) return null;
   return (
-    <Screen>
-      <h1 className="hs-h1">{t('homeTitle')}</h1>
-      <Space h={32} />
-      <ModeControl />
-      <Space h={32} />
-      <Pill variant="primary" block testId="invite-btn" onClick={onInvite}>
-        {t('inviteBtn')}
-      </Pill>
-      <Space h={36} />
-
-      <form
-        className="hs-form-row hs-form-row--center"
-        onSubmit={(e) => {
-          e.preventDefault();
-          join();
-        }}
-      >
-        <input
-          className="hs-input hs-input--code"
-          value={joinCode}
-          onChange={(e) => setJoinCode(digits(e.target.value))}
-          placeholder="————"
-          inputMode="numeric"
-          pattern="[0-9]*"
-          maxLength={4}
-          aria-label={t('roomCodeAria')}
-          data-testid="room-sas-input"
-          autoComplete="off"
-        />
-        <Pill testId="join-room-sas-btn" disabled={!joinOk} onClick={join}>
-          {t('joinBtn')}
-        </Pill>
-      </form>
-      <Space h={10} />
-      <div className="hs-pill-col">
-        <Pill block testId="enter-words-btn" onClick={onWords}>
-          {t('orWords')}
-        </Pill>
-        <Pill block testId="scan-qr-btn" onClick={onScan}>
-          {t('scanQr')}
-        </Pill>
-      </div>
-
-      {/*
-        Reconnect is SYMMETRIC and codeless: each side taps Reconnect on the other's row, both derive
-        the same rendezvous from the pairing secret and meet there. Nothing to type. The section only
-        exists once a device has been pinned.
-      */}
-      {devices.length > 0 && (
-        <>
-          <Space h={40} />
-          <h3 className="hs-h3">{t('reconnectSection')}</h3>
-          <Space h={8} />
-          {devices.map((d, i) => {
-            const label = deviceLabel(d);
-            return (
-              <div key={d.pairingId} className="hs-device">
-                <div className="hs-device__body">
-                  <div className="hs-device__label">{label}</div>
-                  <span className="hs-device__fp">{d.peerPublicKey.slice(0, 16)}…</span>
-                </div>
-                <Pill
-                  size="sm"
-                  testId={i === 0 ? 'reconnect-btn' : undefined}
-                  onClick={() => void session.reconnectTo(d.pairingId)}
-                >
-                  {t('reconnectAction')}
-                </Pill>
-                <IconButton
-                  glyph="x"
-                  label={`${t('forgetDevice')} ${label}`}
-                  className="hs-iconbtn--edge"
-                  onClick={() => onForgetOne(d)}
-                />
-              </div>
-            );
-          })}
-          <Space h={4} />
-          {/* One tap used to wipe every pin at once (and a stray one did, on the iPhone simulator):
-              the row now asks first, in place — no dialog. Cancel takes the focus, the safe default. */}
-          {confirmForget ? (
-            <div
-              className="hs-confirm"
-              role="group"
-              aria-label={t('forgetPins')}
-              data-testid="forget-confirm"
-            >
-              <p className="hs-p">{t('forgetConfirm')}</p>
-              <div className="hs-confirm__actions">
-                <Pill
-                  size="sm"
-                  variant="primary"
-                  testId="forget-confirm-btn"
-                  onClick={() => {
-                    setConfirmForget(false);
-                    onForgetAll();
-                  }}
-                >
-                  {t('forgetConfirmBtn')}
-                </Pill>
-                <Pill
-                  size="sm"
-                  autoFocus
-                  testId="forget-cancel-btn"
-                  onClick={() => setConfirmForget(false)}
-                >
-                  {t('cancel')}
-                </Pill>
-              </div>
+    <div data-testid="reconnect-section">
+      <Space h={40} />
+      <h3 className="hs-h3">{t('reconnectSection')}</h3>
+      <Space h={8} />
+      {devices.map((d, i) => {
+        const label = deviceLabel(d);
+        return (
+          <div key={d.pairingId} className="hs-device">
+            <div className="hs-device__body">
+              <div className="hs-device__label">{label}</div>
+              <span className="hs-device__fp">{d.peerPublicKey.slice(0, 16)}…</span>
             </div>
-          ) : (
-            <TextLink
-              align="start"
-              testId="reset-identity-btn"
-              onClick={() => setConfirmForget(true)}
+            <Pill
+              size="sm"
+              testId={i === 0 ? 'reconnect-btn' : undefined}
+              onClick={() => onReconnect(d.pairingId)}
             >
-              {t('forgetPins')}
-            </TextLink>
-          )}
-        </>
+              {t('reconnectAction')}
+            </Pill>
+            <IconButton
+              glyph="x"
+              label={`${t('forgetDevice')} ${label}`}
+              className="hs-iconbtn--edge"
+              onClick={() => onForgetOne(d)}
+            />
+          </div>
+        );
+      })}
+      <Space h={4} />
+      {/* One tap used to wipe every pin at once (and a stray one did, on the iPhone simulator):
+          the row now asks first, in place — no dialog. Cancel takes the focus, the safe default. */}
+      {confirmForget ? (
+        <div className="hs-confirm" role="group" aria-label={t('forgetPins')} data-testid="forget-confirm">
+          <p className="hs-p">{t('forgetConfirm')}</p>
+          <div className="hs-confirm__actions">
+            <Pill
+              size="sm"
+              variant="primary"
+              testId="forget-confirm-btn"
+              onClick={() => {
+                setConfirmForget(false);
+                onForgetAll();
+              }}
+            >
+              {t('forgetConfirmBtn')}
+            </Pill>
+            <Pill size="sm" autoFocus testId="forget-cancel-btn" onClick={() => setConfirmForget(false)}>
+              {t('cancel')}
+            </Pill>
+          </div>
+        </div>
+      ) : (
+        <TextLink align="start" testId="reset-identity-btn" onClick={() => setConfirmForget(true)}>
+          {t('forgetPins')}
+        </TextLink>
       )}
+    </div>
+  );
+}
 
+function About(): ReactElement {
+  const t = useT();
+  return (
+    <>
       <Space h={40} />
       <h3 className="hs-h3">{t('aboutTitle')}</h3>
       <Space h={8} />
@@ -249,7 +378,7 @@ function LandingView({
       <Collapsible title={t('aboutReconnectTitle')}>
         <p>{t('aboutReconnectBody')}</p>
       </Collapsible>
-    </Screen>
+    </>
   );
 }
 
@@ -312,62 +441,5 @@ function ModeControl(): ReactElement {
         {max ? t('modeMaxDesc') : t('modeReliableDesc')}
       </p>
     </div>
-  );
-}
-
-function MethodView({ onBack }: { onBack: () => void }): ReactElement {
-  const session = useSession();
-  const t = useT();
-  return (
-    <Screen>
-      <h2 className="hs-h2">{t('methodTitle')}</h2>
-      <Space h={28} />
-      <div className="hs-rows">
-        {/* Link and QR are ONE screen (Share): the same one-time link, shown as a QR too. */}
-        <MethodRow
-          title={t('mLinkQr')}
-          desc={t('mLinkQrDesc')}
-          testId="create-link-btn"
-          onClick={() => void session.createLinkSession('link')}
-        />
-        <MethodRow
-          title={t('mWords')}
-          desc={t('mWordsDesc')}
-          testId="create-words-btn"
-          onClick={() => void session.createWordsSession()}
-        />
-        <MethodRow
-          title={t('mRoom')}
-          desc={t('mRoomDesc')}
-          testId="create-room-sas-btn"
-          onClick={() => void session.createRoomSession()}
-        />
-      </div>
-      <Grow />
-      <Space h={20} />
-      <BackLink onClick={onBack} />
-    </Screen>
-  );
-}
-
-function MethodRow({
-  title,
-  desc,
-  onClick,
-  testId,
-}: {
-  title: string;
-  desc: string;
-  onClick: () => void;
-  testId: string;
-}): ReactElement {
-  return (
-    <button type="button" className="hs-row" data-testid={testId} onClick={onClick}>
-      <span className="hs-row__body">
-        <span className="hs-row__title">{title}</span>
-        <span className="hs-row__desc">{desc}</span>
-      </span>
-      <Glyph name="arrow" size={18} className="hs-row__arrow" />
-    </button>
   );
 }

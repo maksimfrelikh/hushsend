@@ -194,6 +194,7 @@ describe('an attempt through the invite', () => {
       credential: p.inv().pair.words,
     });
     expect(p.inv().engaged).toBe(true);
+    expect(p.store.getState().dev.selfId).toBe(p.pairId); // kept while it waited
     let atConnected: string[] | null = null;
     p.store.subscribe(() => {
       if (p.conn().status === 'connected' && atConnected === null) {
@@ -298,6 +299,8 @@ describe('somebody enters the room while the invite only waits', () => {
     expect(p.conn().roster.map((r) => r.id)).toEqual([c.internals.signaling!.id]);
     destroyedThenClosed(p.pairId);
     expect(p.inv().pair.state).toBe('none');
+    // its own id, kept while it waited, is the session's now (the DEV diagnostics read it)
+    expect(p.store.getState().dev.selfId).toBe(p.roomId);
   });
 });
 
@@ -386,6 +389,36 @@ describe('an entry while the waits are open', () => {
     destroyedThenClosed(p.roomId);
     await settle();
     expect(p.conn()).toMatchObject({ status: 'pairing', method: 'link' });
+  });
+});
+
+describe('"New words" on a failure screen opens a new invite', () => {
+  it('a joiner by the words that failed: the session ends, both waits open — no other create path', async () => {
+    const q = page();
+    void q.co.joinWordsSession(['bathrobe', 'gadget', 'spider', 'ladder', 'digit']); // nobody there
+    await settle(1_000);
+    expect(q.conn().status).toBe('failed');
+    q.co.regenerate();
+    expect(q.conn().status).toBe('idle');
+    await settle();
+    expect(q.inv().pair.state).toBe('ready');
+    expect(q.inv().room.state).toBe('ready');
+    expect(q.internals.active).toBe(q.internals.main);
+  });
+
+  it('after an invite that failed for good: its codes are let go and new ones are made', async () => {
+    const p = await started();
+    const old = { link: p.inv().pair.link, code: p.inv().room.code };
+    await joinByToken(p);
+    pcOf(p.pairCtrl()).failIce();
+    await settle();
+    expect(p.conn().status).toBe('failed');
+    p.co.regenerate();
+    expect(p.conn().status).toBe('idle');
+    await settle();
+    expect(p.inv().pair.state).toBe('ready');
+    expect(p.inv().pair.link).not.toBe(old.link);
+    expect(p.internals.active).toBe(p.internals.main);
   });
 });
 

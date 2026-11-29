@@ -1,13 +1,13 @@
 import { type ReactElement } from 'react';
 import { useAppSelector } from '../../store/hooks';
 import type { ConnectionMethod } from '../../store/connectionSlice';
+import { codesBlockState } from '../../store/inviteSlice';
 import { Screen, ScreenBusy } from '../ui';
 import { HomeScreen } from './HomeScreen';
 import { ReconnectWaitScreen } from './ReconnectWaitScreen';
 import { RelayWaitScreen } from './RelayWaitScreen';
 import { LobbyScreen } from './LobbyScreen';
-import { WordsCreateScreen } from './WordsCreateScreen';
-import { ShareScreen } from './ShareScreen';
+import { InviteScreen } from './InviteScreen';
 import { ConnectingScreen } from './ConnectingScreen';
 import { SasScreen } from './SasScreen';
 import { TransferScreen } from './TransferScreen';
@@ -19,9 +19,12 @@ import type { PacedScreen } from './usePacedScreen';
  * Screens are driven by connection.status (the FSM), NOT by a URL router — exactly as the
  * architecture requires — through the pacing in pacing.ts: a screen the FSM has just left is held
  * for a moment with its controls quiet, and the Connecting screen appears only when a pre-connection
- * stage outlasts that hold. The host-side `awaitingPeer` view additionally branches on the method
- * (words credential / the shared link+QR / the room lobby / the codeless reconnect wait), after the
- * relay-retry wait, which is the same for all of them. The hard
+ * stage outlasts that hold. `idle` is the home, or the Invite screen while the coordinator's codes
+ * are up (the invite slice's block is not `none`: being made, ready, expired or lost) — waiting for
+ * somebody leaves `connection` idle. The `awaitingPeer` view branches on the method (the room lobby,
+ * the codeless reconnect wait; `words` / `link` there is an attempt through the invite starting, so
+ * the Invite screen it started from), after the relay-retry wait, which is the same for all of them.
+ * The hard
  * invariant holds structurally: only <TransferScreen> (status `connected`) renders the file UI, and
  * the pacing shows `connected` only while the status is `connected`, so no byte UI exists before
  * auth.
@@ -32,6 +35,7 @@ import type { PacedScreen } from './usePacedScreen';
 export function ScreenRouter({ paced }: { paced: PacedScreen }): ReactElement {
   const method = useAppSelector((s) => s.connection.method);
   const retrying = useAppSelector((s) => s.connection.relayRetry === 'active');
+  const codes = useAppSelector((s) => codesBlockState(s.invite) !== 'none');
   const shown = paced.pace.shown;
   return (
     <ScreenBusy.Provider value={paced.busy}>
@@ -40,7 +44,7 @@ export function ScreenRouter({ paced }: { paced: PacedScreen }): ReactElement {
       ) : shown.kind === 'blank' ? (
         <Screen>{null}</Screen>
       ) : (
-        <SettledScreen status={shown.status} method={method} retrying={retrying} />
+        <SettledScreen status={shown.status} method={method} retrying={retrying} codes={codes} />
       )}
     </ScreenBusy.Provider>
   );
@@ -50,24 +54,26 @@ function SettledScreen({
   status,
   method,
   retrying,
+  codes,
 }: {
   status: Settled;
   method: ConnectionMethod | null;
   retrying: boolean;
+  codes: boolean;
 }): ReactElement {
   switch (status) {
     case 'idle':
-      return <HomeScreen />;
+      return codes ? <InviteScreen /> : <HomeScreen />;
     case 'awaitingPeer':
       // "Retry with relay", tapped here first: every method waits the same way for the peer's tap.
       if (retrying) return <RelayWaitScreen />;
       switch (method) {
         case 'words':
-          return <WordsCreateScreen />;
         case 'link':
         case 'qr':
-          // Link and QR are ONE screen: the same one-time link, shown as a QR too.
-          return <ShareScreen />;
+          // An attempt through the invite, on its way to `pairing` in the same breath: the screen it
+          // started from.
+          return <InviteScreen />;
         case 'reconnect':
           // Codeless: nothing to show but "waiting for the other device" (the rendezvous is derived).
           return <ReconnectWaitScreen />;

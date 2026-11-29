@@ -3,12 +3,18 @@ import { expect, type Page } from '@playwright/test';
 /**
  * Shared e2e helpers for the REAL, status-driven screens (the dev harness is gone).
  *
- * Navigation reminders for the home flow (no URL router — local view state):
- *   - create paths live behind "Invite someone" → method picker: `invite-btn` then
- *     `create-words-btn` / `create-room-sas-btn`;
- *   - the words RECEIVE picker lives behind `enter-words-btn`;
- *   - join-by-code (`room-sas-input`) and reconnect (`reconnect-input` / per-device
- *     `create-reconnect-btn`) sit on the landing.
+ * The home (no URL router — local view state), in the order the screen has it:
+ *   - join by room code: `room-sas-input` + `join-room-sas-btn`;
+ *   - join by link: `link-input` + `link-join-btn`, or `link-paste-btn` (reads the clipboard; a valid
+ *     link joins at once); an invalid one fills `link-error` and Paste becomes `link-clear-btn`;
+ *   - join by the words: `enter-words-btn` opens five fields (`word-input-N`) in its place — no Connect
+ *     button: the join starts when the fifth field holds a list word; `words-error` names the bad ones;
+ *   - `scan-qr-btn` opens the viewfinder in its place;
+ *   - `invite-btn` opens the Invite screen (`invite`): `link-url`, the words (`invite-words`, the
+ *     plain phrase), the room (`invite-room-code`), `invite-attempts`, `invite-back-btn`.
+ * While the creator only waits on Invite, its `status` stays `idle` — the coordinator's waits live in
+ * the invite slice, not in `connection`. An attempt through the invite drives `connection` as before.
+ * Reconnect (`reconnect-btn` per device) sits on the home when a device is paired.
  *
  * The SAS confirmation is ASYMMETRIC "pick from 3 phrases":
  *   - the READER sees its phrase (`sas-words`) and reads it aloud; it has NO options, only
@@ -52,50 +58,72 @@ export const CHROME_CHANNEL = CHROME_PATH ? '' : (process.env.E2E_CHROME_CHANNEL
 
 const norm = (s: string | null): string => (s ?? '').trim().replace(/\s+/g, ' ');
 
-/** A creates a words session; returns the 5-word credential read from A's UI. */
-export async function createWords(page: Page): Promise<string[]> {
-  await page.getByTestId('invite-btn').click();
-  await page.getByTestId('create-words-btn').click();
-  await expect(page.getByTestId('status')).toHaveText('awaitingPeer', { timeout: 30_000 });
-  const words = norm(await page.getByTestId('words').textContent())
+export interface InviteCodes {
+  /** `<origin>/#<token>.<S>` */
+  link: string;
+  /** [public word, 4 secret words] */
+  words: string[];
+  /** the 4-digit room */
+  room: string;
+}
+
+/** The codes on a tab's Invite screen, once both parts are there. */
+export async function readInvite(page: Page): Promise<InviteCodes> {
+  await expect(page.getByTestId('invite')).toBeVisible();
+  // #<token>.<S>: both halves are 16-byte base64url (22 chars). The token is unguessable, so a stray
+  // peer can't race the intended 1:1 — interloper-resistance is structural.
+  await expect(page.getByTestId('link-url')).toHaveText(/#[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}$/, {
+    timeout: 30_000,
+  });
+  await expect(page.getByTestId('invite-room-code')).toHaveText(/^\d{4}$/, { timeout: 30_000 });
+  const link = norm(await page.getByTestId('link-url').textContent());
+  const words = norm(await page.getByTestId('invite-words').textContent())
     .split(' ')
     .filter(Boolean);
   expect(words).toHaveLength(5);
-  return words;
+  const room = norm(await page.getByTestId('invite-room-code').textContent());
+  return { link, words, room };
+}
+
+/** A taps "Invite someone" and reads every code from the Invite screen. A stays `idle` meanwhile. */
+export async function openInvite(page: Page): Promise<InviteCodes> {
+  await page.getByTestId('invite-btn').click();
+  const codes = await readInvite(page);
+  await expect(page.getByTestId('status')).toHaveText('idle');
+  return codes;
+}
+
+/** A opens an invite; returns its five words. */
+export async function createWords(page: Page): Promise<string[]> {
+  return (await openInvite(page)).words;
+}
+
+/** A opens an invite; returns its one-time link. `_kind` only names which receive path the caller
+ *  will drive (the QR encodes exactly this link). */
+export async function createLink(page: Page, _kind: 'link' | 'qr' = 'link'): Promise<string> {
+  return (await openInvite(page)).link;
+}
+
+/** A opens an invite; returns its 4-digit room. A is in the lobby once somebody enters the room. */
+export async function createSasRoom(page: Page): Promise<string> {
+  return (await openInvite(page)).room;
 }
 
 /**
- * B reproduces a 5-word credential in the five word fields. Each field is an autocomplete over the
- * full list; on a pointer device the completion is inline and Enter accepts it (the redesign — the
- * old picked-chip + suggestion buttons are gone). Typing the whole word and pressing Enter leaves the
- * exact word in the field and moves focus on.
+ * B types a 5-word credential into the five fields that open in place of "Enter code words". Each
+ * field is an autocomplete over the full list; on a pointer device the completion is inline and Enter
+ * accepts it, which leaves the exact word in the field and moves focus on. There is no Connect button:
+ * the join starts by itself once the fifth field holds a list word.
  */
 export async function pickWords(page: Page, words: string[]): Promise<void> {
   await page.getByTestId('enter-words-btn').click();
   for (let i = 0; i < words.length; i++) {
     const field = page.getByTestId(`word-input-${i}`);
     await field.fill(words[i]);
+    if (i === words.length - 1) break; // the set is complete: the join has started, the fields hold
     await field.press('Enter');
     await expect(field).toHaveValue(words[i]);
   }
-  await page.getByTestId('words-join-btn').click();
-}
-
-/**
- * A creates a link session; returns the full one-time link read from A's UI
- * (`<origin>/#<token>.<S>` — the rendezvous is now a high-entropy 128-bit token, NOT a 4-digit code).
- * Link and QR are ONE screen since the redesign (the same link, shown as a QR too), so there is a
- * single "Link or QR code" row; `_kind` only names which receive path the caller will drive.
- */
-export async function createLink(page: Page, _kind: 'link' | 'qr' = 'link'): Promise<string> {
-  await page.getByTestId('invite-btn').click();
-  await page.getByTestId('create-link-btn').click();
-  await expect(page.getByTestId('status')).toHaveText('awaitingPeer', { timeout: 30_000 });
-  const link = norm(await page.getByTestId('link-url').textContent());
-  // #<token>.<S>: both halves are 16-byte base64url (22 chars). The token is unguessable, so a
-  // stray lobby peer can't race the intended 1:1 — interloper-resistance is structural.
-  expect(link).toMatch(/#[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}$/);
-  return link;
 }
 
 /** The `#<token>.<S>` fragment of a link (what the joiner's page load consumes). */
@@ -104,23 +132,19 @@ export function fragmentOf(link: string): string {
 }
 
 /**
- * B joins a qr session via the scan screen's paste fallback (camera is impractical headlessly): open
- * the scan view and submit the decoded link — the SAME joinLinkSession('qr') path a real scan hits.
+ * B joins by putting the link into the home's link field: `paste` taps Paste over a clipboard holding
+ * the link (the engine must grant `clipboard-read` — Chromium, with the permission granted here),
+ * `type` types it and taps Join.
  */
-export async function joinQrByPaste(page: Page, link: string): Promise<void> {
-  await page.getByTestId('scan-qr-btn').click();
-  await page.getByTestId('scan-paste-input').fill(link);
-  await page.getByTestId('scan-paste-btn').click();
-}
-
-/** A creates a SAS room; returns the allocated 4-digit code read from A's UI. */
-export async function createSasRoom(page: Page): Promise<string> {
-  await page.getByTestId('invite-btn').click();
-  await page.getByTestId('create-room-sas-btn').click();
-  await expect(page.getByTestId('status')).toHaveText('awaitingPeer', { timeout: 30_000 });
-  const code = norm(await page.getByTestId('room-code').textContent());
-  expect(code).toMatch(/^\d{4}$/);
-  return code;
+export async function joinByLinkField(page: Page, link: string, how: 'paste' | 'type' = 'type'): Promise<void> {
+  if (how === 'paste') {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.evaluate((text) => navigator.clipboard.writeText(text), link);
+    await page.getByTestId('link-paste-btn').click();
+    return;
+  }
+  await page.getByTestId('link-input').fill(link);
+  await page.getByTestId('link-join-btn').click();
 }
 
 /** B joins a SAS room by code (the join-by-code input on the landing). B lands in the LOBBY

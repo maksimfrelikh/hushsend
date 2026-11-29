@@ -90,7 +90,7 @@ export async function nativeQrDetector(
  * Native first; the moment a native `detect()` THROWS (an empty result is not a throw — it is "no code
  * in this frame"), load the zxing ponyfill, switch to it for the rest of the session and retry that
  * same frame. On Android the native detector lives in Google Play Services and can be absent, slow to
- * initialise or fail outright; ScanScreen swallows per-frame errors to keep scanning, so the fallback
+ * initialise or fail outright; the scanner (components/Scanner.tsx) counts per-frame errors without reading them, so the fallback
  * has to live HERE, inside the detector, or a broken native path would scan nothing forever (the
  * 2026-10-01 LinkError taught that). A zxing load failure is rethrown and retried on the next frame.
  */
@@ -130,7 +130,7 @@ export function withZxingFallback(
 }
 
 /**
- * The detector ScanScreen uses: the platform's own where it decodes QR codes (no WASM download), the
+ * The detector the scanner uses: the platform's own where it decodes QR codes (no WASM download), the
  * self-hosted zxing ponyfill otherwise, with a runtime fallback from the first to the second.
  */
 export async function createQrDetector(): Promise<QrDetector> {

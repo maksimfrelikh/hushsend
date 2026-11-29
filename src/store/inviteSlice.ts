@@ -10,9 +10,9 @@ import type { PeerInfo } from '../types/protocol';
  * dispose) may touch the session the user is looking at. README § Invite — one link and one set of
  * words for one receiver.
  *
- * Secrets: the link (its fragment carries the link secret) and the four secret words are here, as they
- * are in `connection.credential` on the Share and Words screens today — the creator's own screen, never
- * the server. Nothing wider.
+ * Secrets: the link (its fragment carries the link secret) and the four secret words are here, for the
+ * Invite screen (ui/screens/InviteScreen.tsx) — the creator's own screen, never the server. Nothing
+ * wider.
  */
 export type CodesState = 'none' | 'creating' | 'ready' | 'expired' | 'lost';
 

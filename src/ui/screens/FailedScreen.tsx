@@ -246,7 +246,7 @@ export function FailedScreen(): ReactElement {
               variant="primary"
               block
               testId="new-words-btn"
-              onClick={() => void session.regenerate()}
+              onClick={() => session.regenerate()}
             >
               {t('newWords')}
             </Pill>

@@ -6,6 +6,7 @@ import {
   useState,
   type ButtonHTMLAttributes,
   type ReactElement,
+  type Ref,
   type ReactNode,
 } from 'react';
 import { copyToClipboard } from 'stark-ui-kit';
@@ -28,7 +29,9 @@ export type GlyphName =
   | 'copy'
   | 'check'
   | 'x'
-  | 'paperclip';
+  | 'paperclip'
+  | 'info'
+  | 'scan';
 
 const GLYPH_PATHS: Record<GlyphName, ReactElement> = {
   alert: (
@@ -57,6 +60,16 @@ const GLYPH_PATHS: Record<GlyphName, ReactElement> = {
   x: <path d="M6 6l12 12M18 6 6 18" />,
   paperclip: (
     <path d="M21 12l-8.5 8.5a5 5 0 0 1-7-7L14 5a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 8" />
+  ),
+  info: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5.5" />
+      <path d="M12 7.6v.2" />
+    </>
+  ),
+  scan: (
+    <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M8 12h8" />
   ),
 };
 
@@ -98,6 +111,7 @@ export function Grow(): ReactElement {
 }
 
 type PillProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  ref?: Ref<HTMLButtonElement>;
   variant?: 'primary' | 'secondary';
   size?: 'md' | 'sm';
   block?: boolean;
@@ -160,9 +174,13 @@ export function TextLink({
 }
 
 /** Quiet "Back" at the foot of a flow screen. */
-export function BackLink({ onClick }: { onClick: () => void }): ReactElement {
+export function BackLink({ onClick, testId }: { onClick: () => void; testId?: string }): ReactElement {
   const t = useT();
-  return <TextLink onClick={onClick}>{t('back')}</TextLink>;
+  return (
+    <TextLink onClick={onClick} testId={testId}>
+      {t('back')}
+    </TextLink>
+  );
 }
 
 /** 44 × 44 hit area around a 20px glyph (copy · remove · cancel). The label IS the accessible name. */
@@ -206,6 +224,33 @@ export function AlertLine({
     <p className="hs-alert" role={live ? 'alert' : undefined} data-testid={testId}>
       <Glyph name="alert" size={18} className="hs-alert__glyph" />
       <span>{children}</span>
+    </p>
+  );
+}
+
+/**
+ * A message in a RESERVED place: the line is always in the layout, 20px high and empty at rest, so a
+ * message that comes or goes never moves anything (the home and Invite boards, rule 9). The glyph
+ * shows only with words; `glyph={false}` for a line that brings its own (the network warning).
+ */
+export function MessageLine({
+  children,
+  testId,
+  id,
+  glyph = true,
+  live = true,
+}: {
+  children?: ReactNode;
+  testId?: string;
+  id?: string;
+  glyph?: boolean;
+  live?: boolean;
+}): ReactElement {
+  const has = children !== undefined && children !== null && children !== false && children !== '';
+  return (
+    <p className="hs-msg" id={id} role={live ? 'alert' : undefined} data-testid={testId}>
+      {has && glyph && <Glyph name="alert" size={15} className="hs-msg__glyph" />}
+      {has && children}
     </p>
   );
 }
@@ -299,13 +344,17 @@ export function CopyPill({
   label,
   testId,
   variant = 'secondary',
+  size,
   className,
+  disabled,
 }: {
   value: string;
   label: string;
   testId?: string;
   variant?: 'primary' | 'secondary';
+  size?: 'md' | 'sm';
   className?: string;
+  disabled?: boolean;
 }): ReactElement {
   const t = useT();
   const [copied, setCopied] = useState(false);
@@ -320,8 +369,10 @@ export function CopyPill({
   return (
     <Pill
       variant={variant}
+      size={size}
       testId={testId}
       className={className}
+      disabled={disabled}
       onClick={() => void onCopy()}
       aria-live="polite"
     >
@@ -338,7 +389,13 @@ export function CopyPill({
  * renders nothing where it isn't — Copy already covers desktop. The OS share sheet is the only
  * consumer of the value; nothing here touches the network.
  */
-export function SharePill({ value }: { value: string }): ReactElement | null {
+export function SharePill({
+  value,
+  disabled,
+}: {
+  value: string;
+  disabled?: boolean;
+}): ReactElement | null {
   const t = useT();
   if (typeof navigator === 'undefined' || !('share' in navigator)) return null;
   const onShare = (): void => {
@@ -347,7 +404,7 @@ export function SharePill({ value }: { value: string }): ReactElement | null {
     });
   };
   return (
-    <Pill testId="share-link-btn" className="hs-pill--half" onClick={onShare}>
+    <Pill testId="share-link-btn" className="hs-pill--half" disabled={disabled} onClick={onShare}>
       {t('share')}
     </Pill>
   );
@@ -465,21 +522,69 @@ export function Screen({
   center,
   children,
   testId,
+  holdSelf,
 }: {
   center?: boolean;
   children: ReactNode;
   testId?: string;
+  /** The screen holds its own parts (<Held>) instead of the whole section — the home, whose Cancel
+   *  must stay live while everything around it is held (`inert` is inherited: no descendant of an
+   *  inert element can be reached, so a live Cancel cannot sit inside one). */
+  holdSelf?: boolean;
 }): ReactElement {
   const busy = useContext(ScreenBusy);
   return (
     <section
       className={`hs-screen${center ? ' hs-screen--center' : ''}`}
       data-testid={testId}
-      inert={busy}
+      inert={busy && !holdSelf}
     >
       {children}
     </section>
   );
+}
+
+/**
+ * One held part of a screen that holds itself (Screen `holdSelf`): `inert` while the router holds the
+ * screen, with the held look of app.css — exactly what <Screen> does for a whole screen. `inline` for
+ * a part that sits in a row (a field, a pill).
+ */
+export function Held({
+  children,
+  inline,
+  grow,
+  on,
+}: {
+  children: ReactNode;
+  inline?: boolean;
+  grow?: boolean;
+  /** hold regardless of the router (a part the screen itself has stopped) */
+  on?: boolean;
+}): ReactElement {
+  const busy = useContext(ScreenBusy);
+  const cls = ['hs-held', inline && 'hs-held--inline', grow && 'hs-held--grow'].filter(Boolean).join(' ');
+  return (
+    <div className={cls} inert={busy || on === true}>
+      {children}
+    </div>
+  );
+}
+
+/** Whether a media query matches, following changes. False where `matchMedia` is absent. Used for a
+ *  LAYOUT the CSS alone cannot express (the Invite screen orders its parts differently from 680). */
+export function useMediaQuery(query: string): boolean {
+  const [match, setMatch] = useState(
+    () => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia(query).matches,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia(query);
+    setMatch(mq.matches);
+    const onChange = (e: MediaQueryListEvent): void => setMatch(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [query]);
+  return match;
 }
 
 /** The mono kicker above a failure title ("direct connection failed"). A label, not a heading. */

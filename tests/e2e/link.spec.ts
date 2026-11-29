@@ -2,19 +2,21 @@ import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createLink, fragmentOf, joinQrByPaste } from './helpers';
+import { createLink, fragmentOf, joinByLinkField } from './helpers';
 
 /**
  * Step-5b "link" / "qr" methods, end to end through two Chromium tabs:
- *   - A clicks Invite → Link (or QR) → the server allocates a PUBLIC high-entropy 128-bit TOKEN
- *     rendezvous (codeType=token — unguessable, NOT the 4-digit room) and A's UI shows a one-time
- *     link `<origin>/#<token>.<S>` (S = high-entropy CSPRNG secret in the fragment).
+ *   - A taps "Invite someone" → the invite (README § Invite) is made under a PUBLIC high-entropy
+ *     128-bit TOKEN (unguessable, NOT the 4-digit room) and A's Invite screen shows a one-time link
+ *     `<origin>/#<token>.<S>` (S = high-entropy CSPRNG secret in the fragment) and its QR.
  *   - B OPENS the link → the page-load handler reads the fragment, SCRUBS it from the URL, and joins
  *     with only the token; S stays local. WebRTC brings up the DataChannel, then a channel-bound
  *     key-confirmation over S (no PAKE, no SAS) authenticates → connected. Because the token is
  *     unguessable, a stray peer can't reach the room — interloper-resistance is STRUCTURAL.
- *   - The qr method is identical; the joiner reaches the same join path by submitting the decoded
- *     link in the scan screen's paste fallback (a headless camera can't decode a QR).
+ *   - Or B puts the link into the home's link field: Paste joins at once with a valid link, a link
+ *     typed (or pasted from the keyboard) waits for Join; an invalid one is answered under the field.
+ *     The scanner hands a decoded link to the same join (a headless camera can't decode a QR, so the
+ *     scanner itself is not driven here).
  *
  * Like the other suites, every test forces the RAM-bound Blob receive path (`?forceBlob=1`) so the
  * download is observable (the native FSA dialog can't be automated).
@@ -79,7 +81,7 @@ test('link happy path: open the invite link → authenticated connected → smal
   expect(sha256(readFileSync(out))).toBe(srcHash);
 });
 
-test('link negative: a wrong secret (correct room) → key-confirmation fails → both fail, no transfer', async ({
+test('link negative: a wrong secret (correct room) → key-confirmation fails → the joiner fails, the invite counts it and waits, no transfer', async ({
   context,
 }) => {
   const sender = await context.newPage();
@@ -92,30 +94,78 @@ test('link negative: a wrong secret (correct room) → key-confirmation fails �
   const wrongSecret = randomBytes(16).toString('base64url');
   const receiver = await openJoiner(context, `#${token}.${wrongSecret}`);
 
-  // Both sides fail: the rejecting side on the tag mismatch, the other on the relayed teardown.
+  // The joiner fails on the tag mismatch. The invite's creator counts the attempt and waits again
+  // with the SAME link (README § Invite: a failed link attempt is no longer the end of the invite).
   await expect(receiver.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
-  await expect(sender.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
+  await expect(sender.getByTestId('invite-attempts')).toHaveText('1 / 10 failed attempts', { timeout: 60_000 });
+  await expect(sender.getByTestId('status')).toHaveText('idle');
+  await expect(sender.getByTestId('link-url')).toHaveText(link);
 
   // Neither side ever rendered the file UI (only shown when connected) → no byte crossed.
   await expect(sender.getByTestId('file-input')).toHaveCount(0);
   await expect(receiver.getByTestId('file-input')).toHaveCount(0);
 });
 
-test('qr post-scan: decoded link joins via the scan paste fallback → authenticated connected', async ({
-  context,
-}) => {
+test('link field · Paste with a valid link joins at once → authenticated connected', async ({ context }) => {
   const sender = await context.newPage();
   await sender.goto('/?forceBlob=1');
-  const link = await createLink(sender, 'qr'); // QR encodes exactly this link
+  const link = await createLink(sender, 'link');
 
-  // Simulate a successful scan by submitting the decoded link in the scan screen's paste fallback.
   const receiver = await openJoiner(context);
-  await joinQrByPaste(receiver, link);
-
+  await joinByLinkField(receiver, link, 'paste'); // no Join tap: a valid link from Paste connects
   await expect(sender.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
   await expect(receiver.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
   await expect(sender.getByTestId('auth-state')).toContainText('authenticated');
   await expect(receiver.getByTestId('auth-state')).toContainText('authenticated');
+});
+
+test('link field · a typed link waits for Join; then it connects, and the field keeps no link', async ({
+  context,
+}) => {
+  const sender = await context.newPage();
+  await sender.goto('/?forceBlob=1');
+  const link = await createLink(sender, 'link');
+
+  const receiver = await openJoiner(context);
+  await receiver.getByTestId('link-input').fill(link);
+  await receiver.waitForTimeout(500);
+  await expect(receiver.getByTestId('status')).toHaveText('idle'); // typed: nothing until Join
+  await receiver.getByTestId('link-join-btn').click();
+  // The secret's text left the field the moment the join began (the held home shows it empty).
+  await expect(receiver.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
+  await expect(sender.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
+});
+
+test('link field · an invalid link is answered under the field, Paste becomes Clear, Clear empties it', async ({
+  context,
+}) => {
+  const page = await openJoiner(context);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await expect(page.getByTestId('link-error')).toHaveText('');
+  const before = await page.getByTestId('enter-words-btn').evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
+
+  // Typed, then Join.
+  await page.getByTestId('link-input').fill('https://hushsend.frelikh.dev/room/4827');
+  await page.getByTestId('link-join-btn').click();
+  await expect(page.getByTestId('link-error')).toHaveText('That isn’t a valid hushsend link.');
+  await expect(page.getByTestId('link-input')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByTestId('link-paste-btn')).toHaveCount(0);
+  // The message sits in a reserved line: nothing under it moved.
+  expect(
+    await page.getByTestId('enter-words-btn').evaluate((el) => el.getBoundingClientRect().top + window.scrollY),
+  ).toBe(before);
+  await page.getByTestId('link-clear-btn').click();
+  await expect(page.getByTestId('link-input')).toHaveValue('');
+  await expect(page.getByTestId('link-error')).toHaveText('');
+  await expect(page.getByTestId('link-paste-btn')).toBeVisible();
+
+  // Pasted: the same answer, and the text stays in the field as the person's own.
+  await page.evaluate(() => navigator.clipboard.writeText('not a link at all'));
+  await page.getByTestId('link-paste-btn').click();
+  await expect(page.getByTestId('link-error')).toHaveText('That isn’t a valid hushsend link.');
+  await expect(page.getByTestId('link-input')).toHaveValue('not a link at all');
+  await expect(page.getByTestId('link-clear-btn')).toBeVisible();
+  await expect(page.getByTestId('status')).toHaveText('idle');
 });
 
 /**
@@ -155,7 +205,8 @@ test('a joiner whose browser has no WebRTC is told so, and does not join', async
   // The secret is scrubbed all the same, and nothing joined: the sender still waits alone.
   expect(await receiver.evaluate(() => window.location.hash)).toBe('');
   await receiver.waitForTimeout(1500);
-  await expect(sender.getByTestId('status')).toHaveText('awaitingPeer');
+  await expect(sender.getByTestId('status')).toHaveText('idle'); // still only waiting, on Invite
+  await expect(sender.getByTestId('invite-attempts')).toHaveText('');
 });
 
 /**
@@ -223,5 +274,6 @@ test('a link opened into a tab with a LIVE channel is dropped (scrubbed), never 
   await expect.poll(() => receiver.evaluate(() => window.location.hash)).toBe(''); // the secret is still scrubbed
   await receiver.waitForTimeout(1500);
   await expect(receiver.getByTestId('status')).toHaveText('connected');
-  await expect(other.getByTestId('status')).toHaveText('awaitingPeer'); // nobody came to the second link
+  await expect(other.getByTestId('status')).toHaveText('idle'); // nobody came to the second link
+  await expect(other.getByTestId('invite')).toBeVisible();
 });

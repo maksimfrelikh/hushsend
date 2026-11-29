@@ -415,7 +415,7 @@ test('network check · an invite behind the symmetric NAT warns before anyone jo
 
   await expect(
     a.page.getByTestId('nat-warning'),
-    `r1: the warning on the Share screen within ${CHECK_WITHIN_MS} ms`,
+    `r1: the warning on the Invite screen within ${CHECK_WITHIN_MS} ms`,
   ).toBeVisible({ timeout: CHECK_WITHIN_MS });
   const warnedAfterMs = Date.now() - startedAt;
   const behindSymmetric = await networkCheck(a);
@@ -440,7 +440,7 @@ test('network check · an invite behind the symmetric NAT warns before anyone jo
   // The verdict reaches the screen as soon as those answers are in; a wrong one would show by now.
   await b.page.waitForTimeout(1_000);
   await expect(b.page.getByTestId('nat-warning'), 'r2: no warning').toHaveCount(0);
-  await expect(b.page.getByTestId('status')).toHaveText('awaitingPeer');
+  await expect(b.page.getByTestId('status')).toHaveText('idle'); // waiting on Invite: the session is idle
 
   annotate(
     'notice',

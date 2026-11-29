@@ -108,8 +108,10 @@ test('max-privacy · a relayed path is refused at channel-open — terminal, wit
   await expect(receiver.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
   await expect(receiver.getByTestId('direct-fail-hint')).toBeVisible();
 
-  // The other side does not hang waiting for a peer that tore itself down.
-  await expect(sender.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
+  // The other side does not hang waiting for a peer that tore itself down: the invite's creator
+  // counts the attempt and waits again with the same link (README § Invite).
+  await expect(sender.getByTestId('invite-attempts')).toHaveText('1 / 10 failed attempts', { timeout: 60_000 });
+  await expect(sender.getByTestId('status')).toHaveText('idle');
 
   // NOT ONE BYTE crossed: the transfer UI renders only at `connected`, so its absence is structural.
   for (const page of [sender, receiver]) {

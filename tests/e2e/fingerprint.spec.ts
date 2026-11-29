@@ -1,5 +1,5 @@
 import { test, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
-import { BASE, createLink, createSasRoom, joinQrByPaste, joinSasRoom, lobbyConnect, readSelfId } from './helpers';
+import { BASE, createLink, createSasRoom, joinByLinkField, joinSasRoom, lobbyConnect, readSelfId } from './helpers';
 
 /**
  * E2E for the one-fingerprint rule (src/core/webrtc/fingerprint.ts): a description that names more
@@ -101,17 +101,33 @@ async function expectRefused(receiver: Page, sender: Page): Promise<void> {
   expect(await sender.evaluate(() => (window as unknown as { __rewritten?: number }).__rewritten ?? 0)).toBeGreaterThan(0);
 }
 
+/**
+ * The link through an invite. The tab that receives the rewritten description is the JOINER here: it
+ * is a plain link session and fails closed as compromised, as before. The invite's creator — whose
+ * descriptions the "server" rewrote — loses one counted attempt and waits again with the same codes
+ * (README § Invite): a failed attempt no longer ends an invite, and the creator's screen is Invite.
+ */
 for (const variant of ['honest-then-another', 'another-then-honest', 'another-at-session-level'] as const) {
   test(`link · a description with a second fingerprint (${variant}) is refused before any channel opens`, async ({
     browser,
   }) => {
-    const receiver = await openTab(browser);
-    const sender = await openTab(browser, variant);
+    const inviter = await openTab(browser, variant);
+    const joiner = await openTab(browser);
 
-    const link = await createLink(receiver, 'qr');
-    await joinQrByPaste(sender, link);
+    const link = await createLink(inviter, 'link');
+    await joinByLinkField(joiner, link);
 
-    await expectRefused(receiver, sender);
+    await expect(joiner.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
+    await expect(joiner.getByTestId('failure')).toHaveAttribute('data-variant', 'mismatch');
+    await expect(joiner.getByTestId('failure')).toHaveAttribute('data-reason', /tampered with/);
+    await expect(inviter.getByTestId('invite-attempts')).toHaveText('1 / 10 failed attempts', { timeout: 60_000 });
+    await expect(inviter.getByTestId('status')).toHaveText('idle');
+    await expect(inviter.getByTestId('link-url')).toHaveText(link);
+    for (const page of [joiner, inviter]) {
+      expect(await page.evaluate(() => (window as unknown as { __channelsOpened: number }).__channelsOpened)).toBe(0);
+      await expect(page.getByTestId('auth-state')).toHaveCount(0);
+    }
+    expect(await inviter.evaluate(() => (window as unknown as { __rewritten?: number }).__rewritten ?? 0)).toBeGreaterThan(0);
   });
 }
 

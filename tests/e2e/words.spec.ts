@@ -6,8 +6,9 @@ import { createWords as readCreatedWords, pickWords } from './helpers';
 
 /**
  * Step-3b "words" method, end to end through two Chromium tabs:
- *   - A clicks "Create (words)" → reads the 5 spoken words from its UI.
- *   - B reproduces them in the 5-position autocomplete picker → joins.
+ *   - A taps "Invite someone" → reads the 5 spoken words from its Invite screen.
+ *   - B types them into the five fields that open in place of "Enter code words"; the join starts by
+ *     itself with the fifth word (there is no Connect button).
  *   - CPace over signaling derives the ISK; WebRTC brings up the DataChannel; a
  *     key-confirmation MAC over the DTLS fingerprints authenticates the channel.
  *
@@ -98,9 +99,11 @@ test('wrong words: correct rendezvous, wrong secret → B fails; A counts the at
   await expect(receiver.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
 
   // A does NOT connect and does NOT give up on a single wrong attempt: it counts the failed
-  // attempt and returns to waiting with the SAME words (online-guessing bound, below the cap).
-  await expect(sender.getByTestId('status')).toHaveText('awaitingPeer', { timeout: 60_000 });
-  await expect(sender.getByTestId('attempts')).toContainText('1 / 10');
+  // attempt and returns to waiting — on Invite, idle — with the SAME words (online-guessing bound,
+  // below the cap).
+  await expect(sender.getByTestId('invite-attempts')).toContainText('1 / 10', { timeout: 60_000 });
+  await expect(sender.getByTestId('status')).toHaveText('idle');
+  await expect(sender.getByTestId('invite-words')).toHaveText(words.join(' '));
 
   // Neither side ever rendered the file UI (only shown when connected) → no byte crossed.
   await expect(sender.getByTestId('file-input')).toHaveCount(0);
@@ -118,8 +121,8 @@ test('rate limit: failed attempts up to the cap invalidate the rendezvous (attac
   for (let i = 1; i < MAX; i++) {
     const b = await joinWithWords(context, wrong);
     await expect(b.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
-    await expect(sender.getByTestId('attempts')).toContainText(`${i} / ${MAX}`, { timeout: 30_000 });
-    await expect(sender.getByTestId('status')).toHaveText('awaitingPeer');
+    await expect(sender.getByTestId('invite-attempts')).toContainText(`${i} / ${MAX}`, { timeout: 30_000 });
+    await expect(sender.getByTestId('status')).toHaveText('idle');
     await b.close(); // free A's 1:1 slot for the next attempt
   }
 

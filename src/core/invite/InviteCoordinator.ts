@@ -53,6 +53,8 @@ type LensMode = 'direct' | 'waiting' | 'muted';
 interface Child {
   ctrl: SessionController;
   lens: { mode: LensMode };
+  /** its signaling id, kept while it waits (the DEV diagnostics show it once it is the session) */
+  selfId?: string;
 }
 
 /**
@@ -61,7 +63,7 @@ interface Child {
  * one:
  *   - `pair` — the invite (createInviteSession): one link and five words for one receiver;
  *   - `room` — the 4-digit room (createRoomSession);
- *   - `main` — every other session: a code typed, a link opened, Reconnect, and the old create paths;
+ *   - `main` — every entry: a code typed, a link opened or pasted, the words, a QR, Reconnect;
  * and `active`, the one `connection` follows. While only waiting, `active` is `main` and
  * `connection.status` stays `idle`.
  *
@@ -258,6 +260,8 @@ export class InviteCoordinator {
       this.dispatch(
         inviteActions.attemptsSet({ count: action.payload.attempts, max: action.payload.max }),
       );
+    } else if (devActions.setSelfId.match(action)) {
+      child.selfId = action.payload;
     } else if (child === this.room) {
       if (connectionActions.createStarted.match(action)) {
         this.dispatch(inviteActions.roomCreating());
@@ -300,6 +304,7 @@ export class InviteCoordinator {
     this.dispatch(connectionActions.roomReady({ room: this.roomCode ?? '', credential: null }));
     this.dispatch(connectionActions.rosterSet(this.roomRoster));
     if (this.nat) this.dispatch(connectionActions.natChecked(this.nat));
+    if (room.selfId) this.dispatch(devActions.setSelfId(room.selfId));
     this.dispatch(inviteActions.roomEnded('none'));
   }
 
@@ -323,6 +328,7 @@ export class InviteCoordinator {
     const { attempts } = this.getState().invite;
     this.dispatch(devActions.setPairingAttempts({ attempts: attempts.count, max: attempts.max }));
     if (this.nat) this.dispatch(connectionActions.natChecked(this.nat));
+    if (child.selfId) this.dispatch(devActions.setSelfId(child.selfId));
     return true;
   }
 
@@ -497,8 +503,8 @@ export class InviteCoordinator {
     this.dispatch(inviteActions.reset());
   }
 
-  /** Every entry (a code, a link, the words, a QR, Reconnect, the old create paths): the waits are
-   *  closed first — `destroy` before each socket closes — then the entry runs on `main`. */
+  /** Every entry (a code, a link, the words, a QR, Reconnect): the waits are closed first —
+   *  `destroy` before each socket closes — then the entry runs on `main`. */
   private enter(): SessionController {
     this.releaseActive();
     this.closeWaits();
@@ -531,20 +537,11 @@ export class InviteCoordinator {
     else this.main.dispose();
   }
 
-  createWordsSession(): Promise<void> {
-    return this.enter().createWordsSession();
-  }
   joinWordsSession(words: string[]): Promise<void> {
     return this.enter().joinWordsSession(words);
   }
-  createLinkSession(method: 'link' | 'qr'): Promise<void> {
-    return this.enter().createLinkSession(method);
-  }
   joinLinkSession(rendezvous: string, secret: Uint8Array, method: 'link' | 'qr'): Promise<void> {
     return this.enter().joinLinkSession(rendezvous, secret, method);
-  }
-  createRoomSession(): Promise<void> {
-    return this.enter().createRoomSession();
   }
   joinRoomSession(code: string): Promise<void> {
     return this.enter().joinRoomSession(code);
@@ -552,14 +549,11 @@ export class InviteCoordinator {
   reconnectTo(pairingIdHex: string): Promise<void> {
     return this.enter().reconnectTo(pairingIdHex);
   }
-  /** "New words" — after an invite's failure that is a new invite. */
-  async regenerate(): Promise<void> {
-    if (this.pair && this.active === this.pair.ctrl) {
-      this.releaseActive();
-      this.startInvite();
-      return;
-    }
-    await this.enter().regenerate();
+  /** "New words" on a failure screen: the session ends and a new invite opens — new link, new
+   *  words, a new room. There is no other way to make codes. */
+  regenerate(): void {
+    this.dispose();
+    this.startInvite();
   }
 
   retryWithRelay(): Promise<void> {

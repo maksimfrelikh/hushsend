@@ -127,7 +127,7 @@ test('1:1 words (CPace): signaling socket closes on connect; P2P survives; trans
   await expect(receiver.getByText(CLOSE_LOG)).toBeVisible({ timeout: 15_000 });
 
   // The peer-left from each close must NOT count as a failed guess / drop the connection. A spurious
-  // words attempt would bounce the creator to `awaitingPeer` (attempts++), so a steady `connected`
+  // words attempt would send the creator back to waiting (attempts++), so a steady `connected`
   // on both sides is the proof the post-completion peer-left was ignored for both liveness AND
   // guess-counting.
   await sender.waitForTimeout(1000);

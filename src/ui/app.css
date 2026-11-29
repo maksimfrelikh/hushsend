@@ -269,13 +269,26 @@
    mode stays large: "not now", not "undone". The colour fade (dur-fast) carries the change, so a
    hold of a few frames barely shows. :is() takes its most specific argument, so these beat every
    rest, hover and primary state. */
-.hs-screen[inert] :is(.hs-pill, .hs-row, .hs-card:not([aria-pressed='true']), .hs-input) {
+/* A screen that holds its own parts (the home: its live Cancel cannot sit inside an inert element)
+   marks each with .hs-held — the same look, part by part. */
+:is(.hs-screen, .hs-held)[inert]
+  :is(.hs-pill, .hs-row, .hs-card:not([aria-pressed='true']), .hs-input) {
   background: transparent;
   color: var(--faint);
   border-color: var(--line-2);
 }
-.hs-screen[inert] :is(.hs-tlink, .hs-iconbtn, .hs-mode__radio, .hs-fold__summary, .hs-row__desc) {
+:is(.hs-screen, .hs-held)[inert]
+  :is(.hs-tlink, .hs-iconbtn, .hs-mode__radio, .hs-fold__summary, .hs-row__desc, .hs-fieldbtn, .hs-label) {
   color: var(--faint);
+}
+.hs-held--inline {
+  display: flex;
+  flex: none;
+}
+.hs-held--grow {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .hs-pill-row {
   display: flex;
@@ -400,6 +413,81 @@
   .hs-form-row--center .hs-input--code {
     flex: 0 1 220px;
   }
+}
+
+/* the label over a field ("Room code"): the kit's label system, one 16px line, 6px above the field */
+.hs-field-label {
+  display: block;
+  height: 16px;
+  margin-bottom: 6px;
+  color: var(--muted);
+}
+
+/* The link field: the edge is the container's, with a text button inside it (Paste · Clear ·
+   Cancel). The focus ring sits ON that edge, as on every field. While held, the edge is --line-2. */
+.hs-linkfield {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  padding-right: 4px;
+  border: 1px solid var(--fg);
+  border-radius: var(--r-sm);
+  transition: border-color var(--dur-fast) var(--ease-soft);
+}
+.hs-linkfield:has(.hs-linkfield__input:focus-visible) {
+  outline: 2px solid var(--fg);
+  outline-offset: -1px;
+}
+.hs-linkfield--held {
+  border-color: var(--line-2);
+}
+.hs-linkfield__input {
+  height: 50px;
+  border: 0;
+  min-width: 0;
+}
+.hs-linkfield__input:focus-visible {
+  outline: none;
+}
+.hs-fieldbtn {
+  flex: none;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-sm);
+  font-family: var(--font-body);
+  font-size: var(--t-body);
+  font-weight: var(--w-strong);
+  color: var(--fg);
+  transition: color var(--dur-fast) var(--ease-soft);
+}
+.hs-fieldbtn:focus-visible {
+  outline-offset: -2px;
+}
+
+/* A message in a reserved place: one 20px line, always in the layout, empty at rest (rule 9 of the
+   home boards). The glyph comes with the words. */
+.hs-msg {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+  font-size: var(--t-meta);
+  line-height: 20px;
+  color: var(--fg);
+}
+.hs-msg__glyph {
+  flex: none;
+}
+.hs-msg__nat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 /* ---------- Alert line ---------- */
@@ -673,7 +761,7 @@
   overflow: hidden;
 }
 .hs-viewfinder--off {
-  background: transparent;
+  background: var(--hs-wash);
 }
 .hs-viewfinder__video {
   position: absolute;
@@ -685,9 +773,12 @@
 .hs-viewfinder__hint {
   padding: 0 40px;
   text-align: center;
-  font-size: var(--t-body);
+  font-size: var(--t-meta);
   line-height: 1.5;
   color: var(--muted);
+}
+.hs-viewfinder__hint--alert {
+  color: var(--fg);
 }
 
 /* ---------- Code words · read ---------- */
@@ -732,6 +823,21 @@
   padding: 0 14px;
   font-size: var(--t-lead);
   font-weight: var(--w-strong);
+}
+/* a field whose letters begin no word: the alert glyph inside, 12px from the right edge; the ring
+   stays the focus alone */
+.hs-field__input--invalid {
+  padding-right: 42px;
+}
+.hs-field__err {
+  position: absolute;
+  right: 12px;
+  top: 0;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+  color: var(--fg);
 }
 /* inline completion (pointer): the typed prefix hidden, the rest of the word in --faint */
 .hs-field__ghost {
@@ -783,6 +889,197 @@
 }
 .hs-option[aria-selected='true'] {
   background: var(--hs-wash);
+}
+
+/* the five words on the phone's Invite screen: two columns, the body of the screen is the QR */
+.hs-words--grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 12px;
+}
+.hs-words--grid .hs-words__row {
+  gap: 8px;
+  min-width: 0;
+}
+.hs-words--grid .hs-words__word {
+  font-size: var(--t-h3);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Invite ---------- */
+/* From 680 the Invite screen is two columns, wider than the home's 520 (InviteTablet: 700). */
+.hs-main:has(.hs-invite__cols) {
+  --maxw: calc(700px + 2 * var(--gut));
+}
+.hs-invite__head {
+  position: relative;
+}
+.hs-invite__h4 {
+  font-size: var(--t-body);
+  font-weight: var(--w-strong);
+  line-height: 1.3;
+}
+.hs-invite__row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.hs-invite__cols {
+  display: flex;
+  align-items: flex-start;
+  gap: 40px;
+}
+.hs-invite__share {
+  flex: 0 0 320px;
+  min-width: 0;
+}
+.hs-invite__side {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* the QR beside the room on the phone: 220 at 375, narrower before the room column would squeeze */
+.hs-qr--side {
+  flex: 0 1 220px;
+  min-width: 0;
+  padding: 10px;
+  border-radius: var(--r-sm);
+}
+.hs-room {
+  flex: 1 1 0;
+  min-width: min-content;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.hs-room__code {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: var(--hs-t-h1);
+  font-weight: var(--w-strong);
+  line-height: 1;
+  letter-spacing: -0.05em;
+}
+.hs-room--big .hs-room__code {
+  margin-left: -4px;
+  font-size: calc(2 * var(--hs-t-h1));
+}
+.hs-rule {
+  height: 1px;
+  background: var(--line);
+}
+/* codes that ended (expired / the server lost): the block that takes their place */
+.hs-codesbox {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 24px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--hs-wash);
+}
+/* a place kept for something still being made: the same box, nothing in it */
+.hs-placeholder {
+  visibility: hidden;
+}
+
+/* The info button of the network warning: a 28px circle in a 44px target that does not grow the
+   20px line; open = the ink inversion. */
+.hs-info {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.hs-info__btn {
+  width: 44px;
+  height: 44px;
+  margin: -12px -8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg);
+}
+.hs-info__btn:focus-visible {
+  outline: none;
+}
+.hs-info__circle {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-circle);
+  transition:
+    background var(--dur-fast) var(--ease-soft),
+    color var(--dur-fast) var(--ease-soft);
+}
+.hs-info__btn:focus-visible .hs-info__circle {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+.hs-info__btn[aria-expanded='true'] .hs-info__circle {
+  background: var(--ink);
+  color: var(--ink-fg);
+}
+/* The popover: inverted, a 1px edge of the page colour, no shadow. Phone: the screen less 8px each
+   side (positioned in the title block, which is the column); from 680: 360px from the button. */
+.hs-popover {
+  position: absolute;
+  z-index: var(--z-overlay);
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 14px 4px 14px 16px;
+  border-radius: var(--r-md);
+  outline: 1px solid var(--bg);
+  background: var(--ink);
+  color: var(--ink-fg);
+  font-size: var(--t-meta);
+  line-height: 1.5;
+  white-space: normal;
+}
+.hs-popover--span {
+  top: calc(100% + 12px);
+  left: calc(8px - var(--gut));
+  right: calc(8px - var(--gut));
+}
+.hs-popover--at {
+  top: calc(100% + 12px);
+  left: -12px;
+  width: 360px;
+}
+.hs-popover__tip {
+  position: absolute;
+  top: -5px;
+  left: 21px;
+  width: 10px;
+  height: 10px;
+  background: var(--ink);
+  transform: rotate(45deg);
+}
+/* on the phone the tip belongs to the button, above the popover's edge */
+.hs-popover__tip--btn {
+  top: calc(100% + 7px);
+  left: 9px;
+  z-index: calc(var(--z-overlay) + 1);
+}
+.hs-popover__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 2px 0;
+}
+.hs-popover__close {
+  flex: none;
+  width: 44px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-pill);
+  color: var(--ink-fg);
+}
+.hs-popover :focus-visible {
+  outline-color: var(--ink-fg);
 }
 
 /* ---------- Room lobby ---------- */

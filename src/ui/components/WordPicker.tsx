@@ -9,35 +9,36 @@ import {
 } from 'react';
 import { WORDLIST, TOTAL_WORDS } from '../../core/words/words';
 import { useT } from '../prefs';
-import { Space, Grow, Pill, BackLink, AlertLine } from '../ui';
+import { Glyph, Held, MessageLine } from '../ui';
 
 /**
- * Joiner side of the words / PAKE receive flow: five fields, in order. Each is its OWN autocomplete
- * over the FULL EFF short #2 list — never a "correct + decoys" set (the joiner can't know the answer,
- * and transmitting candidates would leak the entropy to the relay). The list has unique 3-character
- * prefixes, so three letters always narrow to one word.
+ * The five word fields of the home screen, opened in place of "Enter code words". Each is its OWN
+ * autocomplete over the FULL EFF short #2 list — never a "correct + decoys" set (the joiner can't know
+ * the answer, and transmitting candidates would leak the entropy to the relay). No word of the list
+ * is the beginning of another, so a field that holds a list word holds exactly that word.
+ *
+ * There is no Connect button: once all five fields hold list words, `onComplete(words)` runs — once
+ * for that set (a set handed over is not handed over again while it stays complete; changing a field
+ * makes a new set). Word 1 is the public rendezvous; words 2–5 are the secret CPace password.
  *
  * Two completion paths, chosen by the input device (Checks board § 9):
  *  - pointer: inline completion — the rest of the first prefix match is drawn in --faint after the
  *    typed letters; Enter or Tab accepts it (Enter also moves to the next field);
  *  - touch: a listbox of up to three prefix matches under the active field (role=listbox/option,
  *    aria-activedescendant from the field; arrows move, Enter or a tap accepts).
- * "No matching word" appears directly under the field whose letters match nothing. Connect enables
- * once all five fields hold list words; `onJoin(words)` runs the join. Word 1 is the public
- * rendezvous; words 2–5 are the secret CPace password.
+ *
+ * A field whose letters begin no word of the list carries the alert glyph inside it and
+ * `aria-invalid`; the ONE reserved line under the fields names those fields ("Word 3: no matching
+ * word", "Words 2 and 4: …"). The 2px ring stays the focus and nothing else, so the two never look
+ * alike. The fields hold while the screen is held; Cancel is the caller's (it must stay live then).
  *
  * testid surface: word-pos-N (the field wrapper), word-input-N, word-suggest-N (the listbox),
- * word-opt-N (each option), words-join-btn.
+ * word-opt-N (each option), words-error (the line).
  */
-export function WordPicker({
-  onJoin,
-  onBack,
-}: {
-  onJoin: (words: string[]) => void;
-  onBack: () => void;
-}): ReactElement {
+export function WordPicker({ onComplete }: { onComplete: (words: string[]) => void }): ReactElement {
   const t = useT();
   const touch = useTouchMode();
+  const errorId = useId();
   const [values, setValues] = useState<string[]>(() => Array<string>(TOTAL_WORDS).fill(''));
   const [active, setActive] = useState<number | null>(null);
   const [activeOpt, setActiveOpt] = useState(0);
@@ -45,7 +46,29 @@ export function WordPicker({
 
   const normalized = values.map((v) => v.trim().toLowerCase());
   const valid = normalized.map((q) => q.length > 0 && WORDLIST.includes(q));
-  const allValid = valid.every(Boolean);
+  const noMatch = normalized.map((q) => q.length > 0 && !WORDLIST.some((w) => w.startsWith(q)));
+  const complete = valid.every(Boolean) ? normalized.join(' ') : null;
+
+  // Focus the first field when the fields open in place of their button.
+  useEffect(() => {
+    inputs.current[0]?.focus();
+  }, []);
+
+  // The set is handed over once: the ref remembers it until the set is no longer complete.
+  const sent = useRef<string | null>(null);
+  const onCompleteRef = useRef(onComplete);
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  }, [onComplete]);
+  useEffect(() => {
+    if (complete === null) {
+      sent.current = null;
+      return;
+    }
+    if (sent.current === complete) return;
+    sent.current = complete;
+    onCompleteRef.current(complete.split(' '));
+  }, [complete]);
 
   const setValue = (i: number, v: string): void => {
     setValues((vals) => vals.map((x, j) => (j === i ? v : x)));
@@ -56,47 +79,54 @@ export function WordPicker({
     if (advance) inputs.current[i + 1]?.focus();
   };
 
+  const bad = noMatch.flatMap((b, i) => (b ? [i + 1] : []));
+  const error =
+    bad.length === 0
+      ? ''
+      : `${bad.length === 1 ? t('wordsErrOne') : t('wordsErrMany')} ${listOf(bad, t('listAnd'))}: ${t('wordsErrSuffix')}`;
+
   return (
     <>
-      <div className="hs-fields">
-        {Array.from({ length: TOTAL_WORDS }, (_, i) => (
-          <WordField
-            key={i}
-            index={i}
-            value={values[i]}
-            valid={valid[i]}
-            active={active === i}
-            activeOpt={activeOpt}
-            touch={touch}
-            inputRef={(el) => {
-              inputs.current[i] = el;
-            }}
-            onChange={(v) => setValue(i, v)}
-            onFocus={() => {
-              setActive(i);
-              setActiveOpt(0);
-            }}
-            onBlur={() => setActive((a) => (a === i ? null : a))}
-            onMoveOpt={(d, n) => setActiveOpt((o) => Math.min(Math.max(o + d, 0), n - 1))}
-            onAccept={(word, advance) => accept(i, word, advance)}
-          />
-        ))}
-      </div>
-      <Grow />
-      <Space h={24} />
-      <Pill
-        variant="primary"
-        block
-        testId="words-join-btn"
-        disabled={!allValid}
-        onClick={() => onJoin(normalized)}
-      >
-        {t('pakeCta')}
-      </Pill>
-      <Space h={4} />
-      <BackLink onClick={onBack} />
+      <Held>
+        <div className="hs-fields">
+          {Array.from({ length: TOTAL_WORDS }, (_, i) => (
+            <WordField
+              key={i}
+              index={i}
+              value={values[i]}
+              valid={valid[i]}
+              invalid={noMatch[i]}
+              errorId={errorId}
+              active={active === i}
+              activeOpt={activeOpt}
+              touch={touch}
+              inputRef={(el) => {
+                inputs.current[i] = el;
+              }}
+              onChange={(v) => setValue(i, v)}
+              onFocus={() => {
+                setActive(i);
+                setActiveOpt(0);
+              }}
+              onBlur={() => setActive((a) => (a === i ? null : a))}
+              onMoveOpt={(d, n) => setActiveOpt((o) => Math.min(Math.max(o + d, 0), n - 1))}
+              onAccept={(word, advance) => accept(i, word, advance)}
+            />
+          ))}
+        </div>
+      </Held>
+      <div className="hs-space" style={{ height: 6 }} aria-hidden="true" />
+      <MessageLine id={errorId} testId="words-error">
+        {error}
+      </MessageLine>
     </>
   );
+}
+
+/** "1", "2 and 4", "1, 2 and 4". */
+function listOf(numbers: number[], and: string): string {
+  if (numbers.length === 1) return String(numbers[0]);
+  return `${numbers.slice(0, -1).join(', ')} ${and} ${numbers[numbers.length - 1]}`;
 }
 
 /** Touch (coarse pointer / no hover) vs pointer, decided once per mount from the media queries. */
@@ -117,6 +147,8 @@ function WordField({
   index,
   value,
   valid,
+  invalid,
+  errorId,
   active,
   activeOpt,
   touch,
@@ -130,6 +162,8 @@ function WordField({
   index: number;
   value: string;
   valid: boolean;
+  invalid: boolean;
+  errorId: string;
   active: boolean;
   activeOpt: number;
   touch: boolean;
@@ -149,7 +183,6 @@ function WordField({
     [q],
   );
   const completion = !valid && matches.length > 0 ? matches[0] : null;
-  const noMatch = q.length >= 2 && matches.length === 0;
   const listOpen = touch && active && !valid && matches.length > 0;
   const selected = Math.min(activeOpt, Math.max(matches.length - 1, 0));
 
@@ -176,12 +209,13 @@ function WordField({
     <div className="hs-field" data-testid={`word-pos-${index}`}>
       <input
         ref={inputRef}
-        className="hs-input hs-field__input"
+        className={`hs-input hs-field__input${invalid ? ' hs-field__input--invalid' : ''}`}
         type="text"
         value={value}
         placeholder={`${t('wordPlaceholder')} ${index + 1}`}
         aria-label={`${t('wordPlaceholder')} ${index + 1}`}
-        aria-invalid={noMatch || undefined}
+        aria-invalid={invalid || undefined}
+        aria-describedby={invalid ? errorId : undefined}
         role={touch ? 'combobox' : undefined}
         aria-autocomplete={touch ? 'list' : 'inline'}
         aria-expanded={touch ? listOpen : undefined}
@@ -200,6 +234,11 @@ function WordField({
         <span className="hs-field__ghost" aria-hidden="true">
           <span className="hs-field__ghost-typed">{value}</span>
           <span className="hs-field__ghost-rest">{completion.slice(q.length)}</span>
+        </span>
+      )}
+      {invalid && (
+        <span className="hs-field__err" aria-hidden="true">
+          <Glyph name="alert" size={18} />
         </span>
       )}
       {listOpen && (
@@ -228,12 +267,6 @@ function WordField({
             </div>
           ))}
         </div>
-      )}
-      {noMatch && active && (
-        <>
-          <Space h={8} />
-          <AlertLine>{t('pakeNoMatch')}</AlertLine>
-        </>
       )}
     </div>
   );

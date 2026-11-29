@@ -90,7 +90,7 @@ async function openTab(browser: Browser, url: string): Promise<Page> {
   return page;
 }
 
-test('network check · a symmetric NAT is announced on the invite screen and named on the failure screen', async ({
+test('network check · a symmetric NAT is announced on the Invite screen and named on the failure screen', async ({
   browser,
   browserName,
 }) => {
@@ -106,7 +106,17 @@ test('network check · a symmetric NAT is announced on the invite screen and nam
   const link = await createLink(sender, 'link');
   await expect(sender.getByTestId('nat-warning')).toBeVisible();
   await expect(sender.getByTestId('nat-verdict')).toHaveText('symmetric');
-  await expect(sender.getByTestId('nat-warning')).toContainText(/Reliable/);
+  await expect(sender.getByTestId('nat-warning')).toContainText('Max privacy may not connect from this network');
+  // The full text opens over the page from the info button, takes the focus, and gives it back.
+  const info = sender.getByTestId('nat-info-btn');
+  await expect(info).toHaveAttribute('aria-expanded', 'false');
+  await info.click();
+  await expect(info).toHaveAttribute('aria-expanded', 'true');
+  await expect(sender.getByRole('dialog', { name: 'About this warning' })).toContainText(/Reliable would connect/);
+  await expect(sender.getByTestId('nat-popover-close')).toBeFocused();
+  await sender.keyboard.press('Escape');
+  await expect(sender.getByTestId('nat-popover')).toHaveCount(0);
+  await expect(info).toBeFocused();
   // One socket asked both servers — that is what makes two answers a statement about the NAT.
   expect(a.seen.some((from) => b.seen.includes(from))).toBe(true);
 

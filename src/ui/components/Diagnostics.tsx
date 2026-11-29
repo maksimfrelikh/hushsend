@@ -12,7 +12,8 @@ import { useAppSelector } from '../../store/hooks';
  */
 export function Diagnostics(): ReactElement | null {
   const dev = useAppSelector((s) => s.dev);
-  const nat = useAppSelector((s) => s.connection.nat);
+  // The session's verdict, or — while only the codes wait — the one checked for them (invite slice).
+  const nat = useAppSelector((s) => s.connection.nat ?? s.invite.nat);
   const relayRetry = useAppSelector((s) => s.connection.relayRetry);
   if (!import.meta.env.DEV) return null;
 

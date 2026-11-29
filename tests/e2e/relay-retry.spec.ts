@@ -9,7 +9,7 @@ import {
   createWords,
   enrollViaSas,
   expectSas,
-  joinQrByPaste,
+  joinByLinkField,
   joinSasRoom,
   lobbyConnect,
   pickWords,
@@ -100,7 +100,7 @@ test('link · both tap "Retry with relay": the same pairing connects, a file arr
   await forceIceFail(receiver, true);
 
   const link = await createLink(sender, 'qr');
-  await joinQrByPaste(receiver, link);
+  await joinByLinkField(receiver, link);
   await expectDirectFailure(sender, receiver);
 
   // The first tap waits for the second; the other screen says so, and is not moved by it.
@@ -131,7 +131,7 @@ test('one tap only · nothing relays, the wait ends by itself, and "Start over" 
   await forceIceFail(receiver, true);
 
   const link = await createLink(sender, 'link');
-  await joinQrByPaste(receiver, link);
+  await joinByLinkField(receiver, link);
   await expectDirectFailure(sender, receiver);
 
   await sender.getByTestId('retry-relay-btn').click();
@@ -146,11 +146,13 @@ test('one tap only · nothing relays, the wait ends by itself, and "Start over" 
   await expect(receiver.getByTestId('ice-mode')).toHaveText('max');
   await expect(receiver.getByTestId('ice-relay')).toHaveText('false');
 
-  // The fallback is the behaviour from before the in-place retry: a NEW invite, in Reliable.
+  // The fallback is the behaviour from before the in-place retry: a NEW invite, in Reliable — the
+  // Invite screen with new codes, the session idle while they wait.
   await sender.getByTestId('start-over-btn').click();
-  await expect(sender.getByTestId('status')).toHaveText('awaitingPeer', { timeout: 30_000 });
-  await expect(sender.getByTestId('link-url')).not.toHaveText(link);
+  await expect(sender.getByTestId('invite')).toBeVisible({ timeout: 30_000 });
+  await expect(sender.getByTestId('status')).toHaveText('idle');
   await expect(sender.getByTestId('link-url')).toHaveText(/#[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}$/);
+  await expect(sender.getByTestId('link-url')).not.toHaveText(link);
 });
 
 test('words · both tap: connected without the words being entered again', async ({ browser }) => {
@@ -237,7 +239,7 @@ test('mixed pair · the Reliable side reads "Try again", and the pairing continu
   await forceIceFail(receiver, true);
 
   const link = await createLink(sender, 'qr');
-  await joinQrByPaste(receiver, link);
+  await joinByLinkField(receiver, link);
 
   await expect(sender.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
   await expect(receiver.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
@@ -299,7 +301,7 @@ test('link · a description naming a second certificate in the retry is refused:
   await forceIceFail(receiver, true);
 
   const link = await createLink(receiver, 'qr');
-  await joinQrByPaste(sender, link);
+  await joinByLinkField(sender, link);
   await expectDirectFailure(sender, receiver);
   // From here on the "server" rewrites what the sender's side of the retry says about its certificate.
   await sender.evaluate(() => {

@@ -34,6 +34,13 @@ export const STR = {
   inviteBtn: { en: 'Invite someone', ru: 'Пригласить' },
   joinBtn: { en: 'Join', ru: 'Войти' },
   roomCodeAria: { en: '4-digit room code', ru: 'Код комнаты' },
+  // The link field: Paste reads the clipboard (and joins at once with a valid link), Clear empties the
+  // field after an invalid one; the line under it says why.
+  linkPlaceholder: { en: 'Invite link' },
+  linkAria: { en: 'Invite link' },
+  paste: { en: 'Paste' },
+  clear: { en: 'Clear' },
+  linkInvalid: { en: 'That isn’t a valid hushsend link.', ru: 'Это не похоже на ссылку hushsend.' },
   orWords: { en: 'Enter code words', ru: 'Ввести кодовые слова' },
   scanQr: { en: 'Scan a QR code', ru: 'Сканировать QR-код' },
   // Reconnect is symmetric and codeless: tap Reconnect on both devices, they meet by themselves.
@@ -87,16 +94,10 @@ export const STR = {
     en: 'A device appears on this page after your first verified connection with it. Tap Reconnect here and on the other device — they find each other. No code is shown or needed. Remove a device to forget its pinned key.',
   },
 
-  // --- method ---
-  methodTitle: { en: 'How should we connect?', ru: 'Как соединить устройства?' },
-  mLinkQr: { en: 'Link or QR code' },
-  mLinkQrDesc: { en: 'One-time link, shown as a code too' },
-  mWords: { en: 'Code words', ru: 'Кодовые слова' },
-  mWordsDesc: { en: 'Read five words aloud', ru: 'Продиктуйте пять слов' },
-  mRoom: { en: 'Room', ru: 'Комната' },
-  mRoomDesc: { en: 'Create a room and share its code', ru: 'Создайте комнату и поделитесь кодом' },
-
   // --- network check (core/natCheck.ts): shown on the waiting screens only for a symmetric NAT ---
+  /** The Invite screen's line; the full text below opens from its info button. */
+  natShort: { en: 'Max privacy may not connect from this network' },
+  natInfoAria: { en: 'About this warning' },
   natWarning: {
     en: 'Max privacy will very likely not reach a device on another network from here: this network gives your device a different address for every destination, as mobile data and many VPNs do. Reliable would connect — both sides have to choose it.',
   },
@@ -109,34 +110,41 @@ export const STR = {
   copied: { en: 'Copied', ru: 'Скопировано' },
   share: { en: 'Share', ru: 'Поделиться' },
 
-  // --- share (link + QR are ONE screen) ---
+  close: { en: 'Close', ru: 'Закрыть' },
+
+  // --- Invite: the QR, the link, the words and the room at once ---
+  inviteTitle: { en: 'Invite' },
   shareTitle: { en: 'Share this link' },
   qrAlt: { en: 'QR code of the invite link' },
+  roomTitle: { en: 'Room', ru: 'Комната' },
+  roomCaption: { en: 'up to 8 devices' },
+  codesExpiredTitle: { en: 'These codes expired' },
+  codesExpiredDesc: {
+    en: 'The QR code, link, words and room code work for 10 minutes. Get new ones to invite a device.',
+  },
+  newCodes: { en: 'New codes' },
+  codesLostDesc: { en: 'Check your internet connection. Your codes appear here once it is back.' },
 
-  // --- scan (qr receive) ---
-  scanTitle: { en: 'Scan their QR code', ru: 'Отсканируйте их QR-код' },
+  // --- scan (qr receive): the viewfinder replaces its button on the home ---
   scanViewfinderAria: { en: 'Camera viewfinder' },
   scanViewfinder: { en: 'Point at the code on the other screen' },
   scanCameraError: {
-    en: 'Camera unavailable — paste the link below instead.',
-    ru: 'Камера недоступна — вставьте ссылку ниже.',
+    en: 'Camera unavailable — paste the link above instead.',
+    ru: 'Камера недоступна — вставьте ссылку выше.',
   },
-  scanPasteTitle: { en: 'Or paste the link' },
-  scanPasteAria: { en: 'Invite link' },
-  scanPastePlaceholder: { en: 'paste the invite link…', ru: 'вставьте ссылку-приглашение…' },
-  scanJoin: { en: 'Join', ru: 'Войти' },
-  scanInvalid: { en: 'That isn’t a valid hushsend link.', ru: 'Это не похоже на ссылку hushsend.' },
 
-  // --- words · read (host) ---
+  // --- words · read (the Invite screen) ---
   wcrTitle: { en: 'Read these words aloud' },
   attemptsSuffix: { en: 'failed attempts', ru: 'неудачных попыток' },
 
-  // --- words · enter (joiner) ---
-  pakeTitle: { en: 'Enter the words they read', ru: 'Введите названные слова' },
+  // --- words · enter (the five fields on the home) ---
   wordPlaceholder: { en: 'Word' },
   suggestionsAria: { en: 'Suggestions' },
-  pakeNoMatch: { en: 'No matching word', ru: 'Нет совпадений' },
-  pakeCta: { en: 'Connect', ru: 'Соединиться' },
+  /** "Word 3: no matching word" / "Words 2 and 4: no matching word" — the line under the fields. */
+  wordsErrOne: { en: 'Word' },
+  wordsErrMany: { en: 'Words' },
+  listAnd: { en: 'and' },
+  wordsErrSuffix: { en: 'no matching word' },
 
   // --- room lobby (mesh: roster + pick whom to connect with) ---
   lobbyRoomTitle: {

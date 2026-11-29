@@ -2,7 +2,7 @@ import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createLink, fragmentOf, joinQrByPaste } from './helpers';
+import { createLink, createWords, fragmentOf, joinByLinkField, pickWords } from './helpers';
 
 /**
  * The PHONE profile (step 6e, the closest thing to a handset without one): WebKit driven with an
@@ -11,8 +11,9 @@ import { createLink, fragmentOf, joinQrByPaste } from './helpers';
  * What this genuinely covers: the phone's real receive path (site storage — OPFS — on this engine,
  * the RAM fallback where a build lacks it) end to end, the RAM fallback's 200 MB cap (the owner's rule
  * since 2026-09-27: one cap for every device, the disk paths carry the big files — so the User-Agent
- * no longer decides anything), the layout at 390 px, and the QR paste fallback a phone without a
- * usable camera falls back to.
+ * no longer decides anything), the layout at 390 px, the scanner with no usable camera (it says so and
+ * points at the link field above it), joining by typing the link (WebKit grants no clipboard read to a
+ * page, so Paste is not driven here) and by the five word fields on touch.
  *
  * What it does NOT cover, and must not be read as covering: real iOS memory pressure, background-tab
  * suspension mid-transfer, camera permissions, or cellular NAT. Playwright's WebKit is WebKitGTK on
@@ -109,26 +110,45 @@ test('phone · nothing overflows a 390 px screen', async ({ page }) => {
     expect(scrollW, `${where}: horizontal overflow (${scrollW} > ${clientW})`).toBeLessThanOrEqual(clientW + 1);
   };
   await overflow('home');
+  await page.getByTestId('enter-words-btn').click();
+  await overflow('home, the word fields open');
+  await page.getByTestId('scan-qr-btn').click();
+  await overflow('home, the viewfinder open');
 
   await page.getByTestId('invite-btn').click();
-  await overflow('method picker');
-  await page.getByTestId('create-words-btn').click();
-  await expect(page.getByTestId('status')).toHaveText('awaitingPeer', { timeout: 30_000 });
-  await overflow('words credential'); // five words side by side is the widest thing we render
+  await expect(page.getByTestId('invite-words')).toHaveCount(1, { timeout: 30_000 });
+  await overflow('Invite'); // the QR beside the room and the words in two columns are the widest
 });
 
-test('phone · QR scanning falls back to pasting the link when the camera is unusable', async ({ context }) => {
+test('phone · the scanner without a camera says so in its box; the link typed into the field joins', async ({
+  context,
+}) => {
   const sender = await context.newPage();
   await sender.goto('/');
   const link = await createLink(sender, 'qr');
 
   // A headless profile has no camera, which is also what a real phone gives us when permission is
-  // denied — the paste fallback is the ONLY way through, and it must reach the same join path.
+  // denied: the viewfinder keeps its size and points at the link field above it.
   const receiver = await context.newPage();
   await receiver.goto('/');
-  await joinQrByPaste(receiver, link);
+  await receiver.getByTestId('scan-qr-btn').click();
+  await expect(receiver.getByTestId('scan-camera-error')).toContainText('paste the link above');
+  await receiver.getByTestId('scan-cancel-btn').click();
+  await expect(receiver.getByTestId('scan-qr-btn')).toBeVisible();
+  await joinByLinkField(receiver, link, 'type');
 
   await expect(sender.getByTestId('status')).toHaveText('connected', { timeout: 90_000 });
   await expect(receiver.getByTestId('status')).toHaveText('connected', { timeout: 90_000 });
   await expect(receiver.getByTestId('auth-state')).toContainText('authenticated');
+});
+
+test('phone · the five word fields on touch: the join starts with the fifth word', async ({ context }) => {
+  const sender = await context.newPage();
+  await sender.goto('/');
+  const words = await createWords(sender);
+  const receiver = await context.newPage();
+  await receiver.goto('/');
+  await pickWords(receiver, words);
+  await expect(sender.getByTestId('status')).toHaveText('connected', { timeout: 90_000 });
+  await expect(receiver.getByTestId('status')).toHaveText('connected', { timeout: 90_000 });
 });

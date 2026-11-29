@@ -1,0 +1,180 @@
+import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { randomBytes } from 'node:crypto';
+import {
+  joinByLinkField,
+  joinSasRoom,
+  openInvite,
+  pickWords,
+  readInvite,
+} from './helpers';
+
+/**
+ * The Invite screen (README § Invite — one link and one set of words for one receiver), end to end:
+ * "Invite someone" opens BOTH waits — the invite (a link, its QR, five words) and the 4-digit room —
+ * and whoever comes by any of them decides what happens to the other.
+ *
+ *   - the link and the words are two names of ONE invite: one counter, the same codes after a failed
+ *     attempt, and a success by either;
+ *   - the room is the lobby once somebody is in it, and the invite goes; a 1:1 success closes the room;
+ *   - Back closes both; the codes expire (`?inviteTtlMs=`, DEV) and "New codes" makes new ones;
+ *   - while somebody pairs through the invite, the room answers a pick with `busy`.
+ *
+ * The creator's `connection` stays `idle` while it only waits; the screen is Invite.
+ */
+
+async function tab(context: BrowserContext, query = ''): Promise<Page> {
+  const page = await context.newPage();
+  await page.goto(`/?forceBlob=1${query}`);
+  return page;
+}
+
+function wrong(words: string[]): string[] {
+  // The right rendezvous (so the guess reaches the invite and CPace runs), a wrong secret.
+  return [words[0], words[0], words[0], words[0], words[0]];
+}
+
+test('a wrong guess by the words: back on Invite with the SAME link, words and room, the counter at 1 — and the link then connects', async ({
+  context,
+}) => {
+  const a = await tab(context);
+  const codes = await openInvite(a);
+
+  const b = await tab(context);
+  await pickWords(b, wrong(codes.words));
+  await expect(b.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
+
+  await expect(a.getByTestId('invite-attempts')).toHaveText('1 / 10 failed attempts', { timeout: 60_000 });
+  await expect(a.getByTestId('status')).toHaveText('idle');
+  expect(await readInvite(a)).toEqual(codes);
+
+  // The other name of the same invite: the link connects to the same creator.
+  const c = await tab(context);
+  await joinByLinkField(c, codes.link, 'type');
+  await expect(a.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
+  await expect(c.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
+});
+
+test('a wrong link and wrong words count on ONE counter — they are one invite', async ({ context }) => {
+  const a = await tab(context);
+  const codes = await openInvite(a);
+
+  // The right token (so the guess reaches the invite), a different well-formed secret.
+  const hash = codes.link.indexOf('#');
+  const token = codes.link.slice(hash + 1, codes.link.indexOf('.', hash));
+  const b = await tab(context);
+  await joinByLinkField(b, `${codes.link.slice(0, hash)}#${token}.${randomBytes(16).toString('base64url')}`, 'type');
+  await expect(b.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
+  await expect(a.getByTestId('invite-attempts')).toHaveText('1 / 10 failed attempts', { timeout: 60_000 });
+
+  const c = await tab(context);
+  await pickWords(c, wrong(codes.words));
+  await expect(c.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
+  await expect(a.getByTestId('invite-attempts')).toHaveText('2 / 10 failed attempts', { timeout: 60_000 });
+  expect(await readInvite(a)).toEqual(codes);
+});
+
+test('somebody enters the room: the creator is in the lobby, and the invite is gone ("no room" by its words)', async ({
+  context,
+}) => {
+  const a = await tab(context);
+  const codes = await openInvite(a);
+
+  const b = await tab(context);
+  await joinSasRoom(b, codes.room);
+  await expect(b.getByTestId('status')).toHaveText('awaitingPeer', { timeout: 30_000 });
+  await expect(a.getByTestId('status')).toHaveText('awaitingPeer', { timeout: 30_000 });
+  await expect(a.getByTestId('lobby-roster')).toBeVisible();
+  await expect(a.getByTestId('room-code')).toHaveAttribute('aria-label', new RegExp(codes.room));
+
+  const c = await tab(context);
+  await pickWords(c, codes.words);
+  await expect(c.getByTestId('status')).toHaveText('failed', { timeout: 30_000 });
+  await expect(c.getByTestId('failure')).toHaveAttribute('data-variant', 'expired');
+  await expect(c.getByTestId('failure')).toContainText('These words don’t work any more');
+  await expect(a.getByTestId('status')).toHaveText('awaitingPeer'); // the lobby, undisturbed
+});
+
+test('a 1:1 success by the link closes the room: its four digits then find nothing', async ({ context }) => {
+  const a = await tab(context);
+  const codes = await openInvite(a);
+  const b = await tab(context, codes.link.slice(codes.link.indexOf('#')));
+  await expect(a.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
+  await expect(b.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
+
+  const c = await tab(context);
+  await joinSasRoom(c, codes.room);
+  await expect(c.getByTestId('status')).toHaveText('failed', { timeout: 30_000 });
+  await expect(c.getByTestId('failure')).toContainText('Room not found or code expired');
+  await expect(a.getByTestId('status')).toHaveText('connected');
+});
+
+test('Back on Invite closes both: the room and the words find nothing; the next tap makes new codes', async ({
+  context,
+}) => {
+  const a = await tab(context);
+  const codes = await openInvite(a);
+  await a.getByTestId('invite-back-btn').click();
+  await expect(a.getByTestId('invite-btn')).toBeVisible();
+  await expect(a.getByTestId('status')).toHaveText('idle');
+
+  const b = await tab(context);
+  await joinSasRoom(b, codes.room);
+  await expect(b.getByTestId('status')).toHaveText('failed', { timeout: 30_000 });
+  await expect(b.getByTestId('failure')).toContainText('Room not found or code expired');
+
+  const c = await tab(context);
+  await pickWords(c, codes.words);
+  await expect(c.getByTestId('status')).toHaveText('failed', { timeout: 30_000 });
+  await expect(c.getByTestId('failure')).toContainText('These words don’t work any more');
+
+  const again = await openInvite(a);
+  expect(again.link).not.toBe(codes.link);
+  expect(again.words).not.toEqual(codes.words);
+});
+
+test('the codes expire: "These codes expired" takes their place, and "New codes" makes new ones', async ({
+  context,
+}) => {
+  const a = await tab(context, '&inviteTtlMs=4000');
+  const codes = await openInvite(a);
+  await expect(a.getByTestId('codes-expired')).toBeVisible({ timeout: 15_000 });
+  await expect(a.getByTestId('codes-expired')).toContainText('These codes expired');
+  await expect(a.getByTestId('codes-expired')).toContainText('work for 10 minutes');
+  await expect(a.getByTestId('link-url')).toHaveCount(0);
+  await expect(a.getByTestId('invite-room-code')).toHaveCount(0);
+  await expect(a.getByTestId('invite-words')).toHaveCount(0);
+  await expect(a.getByTestId('status')).toHaveText('idle');
+
+  // The expired room is gone on the server as well.
+  const b = await tab(context);
+  await joinSasRoom(b, codes.room);
+  await expect(b.getByTestId('status')).toHaveText('failed', { timeout: 30_000 });
+
+  await a.getByTestId('new-codes-btn').click();
+  const fresh = await readInvite(a);
+  expect(fresh.link).not.toBe(codes.link);
+  expect(fresh.words).not.toEqual(codes.words);
+});
+
+test('a pick in the room while somebody pairs through the invite is answered "busy"', async ({ context }) => {
+  // The creator holds its open channel back a while (DEV `gateDelayMs`), so the attempt by the words
+  // is still under way when the room is used.
+  const a = await tab(context, '&gateDelayMs=6000');
+  const codes = await openInvite(a);
+
+  const b = await tab(context);
+  await pickWords(b, codes.words);
+  await expect(a.getByTestId('status')).toHaveText('pairing', { timeout: 30_000 });
+
+  const c = await tab(context);
+  await joinSasRoom(c, codes.room);
+  await expect(c.getByTestId('status')).toHaveText('awaitingPeer', { timeout: 30_000 });
+  // The creator's room is the one other member there; picking it is answered busy, and C stays put.
+  await c.locator('[data-testid^="lobby-connect-"]').first().click();
+  await expect(c.getByTestId('lobby-busy')).toBeVisible({ timeout: 30_000 });
+  await expect(c.getByTestId('status')).toHaveText('awaitingPeer');
+
+  // The attempt through the invite was not disturbed by it.
+  await expect(a.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
+  await expect(b.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
+});
