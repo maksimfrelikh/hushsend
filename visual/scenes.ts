@@ -137,6 +137,8 @@ const lost = (by: 'network' | 'server'): Action[] => [
   inv('lostBy', { part: 'room', by }),
 ];
 const symmetric = inv('natChecked', { verdict: 'symmetric', ipv6: false });
+const ownSession = inv('ownSession', true);
+const NO_CODES = '/?pointer=coarse';
 
 async function codesSettled(page: Page, device: Device): Promise<void> {
   if (device !== 'desktop') return;
@@ -212,6 +214,8 @@ export type Scene = {
   setup: (page: Page) => Promise<void>;
   /** runs BEFORE the page loads (init scripts) */
   init?: (page: Page) => Promise<void>;
+  /** where the page is opened (default `/`) */
+  path?: string;
 };
 
 /**
@@ -601,6 +605,7 @@ const SESSION: Scene[] = [
     name: 'sas-picker-held',
     matrix: 'base',
     init: seedRandom,
+    path: NO_CODES,
     setup: async (page) => {
       await dispatch(page, ...roomSas('picker'));
       await page.getByTestId('sas-option-1').click();
@@ -613,6 +618,7 @@ const SESSION: Scene[] = [
     name: 'sas-picker',
     matrix: 'full',
     init: seedRandom,
+    path: NO_CODES,
     setup: (page) => dispatch(page, ...roomSas('picker')),
   },
   {
@@ -866,7 +872,8 @@ const SESSION: Scene[] = [
     // Our own words ran out while we waited (WAIT_EXPIRED_REASON), not the joiner's "not found".
     name: 'failed-words-expired',
     matrix: 'base',
-    setup: (page) => dispatch(page, ...failed('words', 'nobody joined before the code expired')),
+    setup: (page) =>
+      dispatch(page, ...failed('words', 'nobody joined before the code expired', [ownSession])),
   },
   {
     name: 'failed-link-expired',
@@ -940,7 +947,10 @@ const SESSION: Scene[] = [
     name: 'failed-words',
     matrix: 'base',
     setup: (page) =>
-      dispatch(page, ...failed('words', 'too many failed attempts — the words were invalidated')),
+      dispatch(
+        page,
+        ...failed('words', 'too many failed attempts — the words were invalidated', [ownSession]),
+      ),
   },
   {
     name: 'key-changed',
@@ -1005,7 +1015,7 @@ export async function open(page: Page, theme: Theme, scene: Scene): Promise<void
   });
   if (scene.device) await silentSockets(page);
   await scene.init?.(page);
-  await page.goto('/', { waitUntil: 'load' });
+  await page.goto(scene.path ?? '/', { waitUntil: 'load' });
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
   if (scene.device)
     await expect(page.locator('.hs-app')).toHaveAttribute('data-device', scene.device);
