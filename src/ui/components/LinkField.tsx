@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useContext, useEffect, useRef, useState, type ReactElement } from 'react';
 import { useT } from '../prefs';
-import { Glyph, Held, MessageLine, Pill } from '../ui';
+import { Glyph, Held, MessageLine, Pill, ScreenBusy } from '../ui';
 import { parseLink, type ParsedLink } from '../../core/link/link';
 
 /** Whether this browser lets a page read the clipboard on a tap (`navigator.clipboard.readText`).
@@ -39,6 +39,7 @@ export function LinkField({
   const [paste] = useState(canReadClipboard);
   const input = useRef<HTMLInputElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const busy = useContext(ScreenBusy);
 
   useEffect(() => {
     if (cancelLive) cancelRef.current?.focus();
@@ -75,14 +76,16 @@ export function LinkField({
 
   return (
     <>
+      {/* noValidate: the browser's own check of a url field would answer instead of our line */}
       <form
         className="hs-form-row"
+        noValidate
         onSubmit={(e) => {
           e.preventDefault();
           if (value.trim()) take(value);
         }}
       >
-        <div className={`hs-linkfield${cancelLive ? ' hs-linkfield--held' : ''}`}>
+        <div className={`hs-linkfield${busy ? ' hs-linkfield--held' : ''}`}>
           <Held grow>
             <input
               ref={input}

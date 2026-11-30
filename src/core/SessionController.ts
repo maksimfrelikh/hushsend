@@ -1516,6 +1516,11 @@ export class SessionController {
   private onPeerTampered(reason: string): void {
     if (this.established) return;
     this.dispatch(devActions.appendLog(`webrtc: ${reason}`));
+    // An invite does not wait again after this: there is no honest reason for it (README § Invite).
+    if (this.invite?.engaged) {
+      this.failInviteForGood(reason);
+      return;
+    }
     this.failPairing(reason);
   }
 
@@ -2204,12 +2209,33 @@ export class SessionController {
       this.hooks.onEstablished?.(); // the coordinator closes this page's other waits in this same call
       this.closeSignalingAfterConnect(); // 1:1: the signaling socket has no further job — close it
     } else {
-      this.onConfirmFailure(
+      const reason =
         this.method === 'words'
           ? 'key-confirmation mismatch — wrong words or a man-in-the-middle'
-          : 'key-confirmation mismatch — wrong or missing secret, or a man-in-the-middle',
-      );
+          : 'key-confirmation mismatch — wrong or missing secret, or a man-in-the-middle';
+      // Through the invite's LINK the secret cannot be mistyped: a mismatch has no honest cause, so
+      // it ends the invite as compromised. A mismatch by the words stays a counted guess.
+      if (this.invite?.engaged && this.method === 'link') this.failInviteForGood(reason);
+      else this.onConfirmFailure(reason);
     }
+  }
+
+  /**
+   * An attempt through the invite that ends it for good, as compromised: a description refused by the
+   * one-fingerprint rule (any path), or a key-confirmation mismatch on the link path. The attempt is
+   * torn down, both names of the invite are destroyed before the socket closes (the coordinator then
+   * closes the room, as for every terminal failure of the invite), and the failure reason is the one
+   * FailedScreen shows as "This channel may be compromised". One-shot per attempt.
+   */
+  private failInviteForGood(reason: string): void {
+    if (!this.invite?.engaged || this.attemptResolved) return;
+    this.attemptResolved = true;
+    this.linkSettled = true;
+    this.dispatch(devActions.appendLog(`invite: ended for good — ${reason}`));
+    this.teardownPeerOnly();
+    this.signaling?.destroyRoom();
+    this.signaling?.close();
+    this.fail(new Error(reason));
   }
 
   /**

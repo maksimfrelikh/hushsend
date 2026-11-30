@@ -81,7 +81,7 @@ test('link happy path: open the invite link → authenticated connected → smal
   expect(sha256(readFileSync(out))).toBe(srcHash);
 });
 
-test('link negative: a wrong secret (correct room) → key-confirmation fails → the joiner fails, the invite counts it and waits, no transfer', async ({
+test('link negative: a wrong secret (correct token) → key-confirmation fails → the inviter sees "compromised", its invite is gone, no transfer', async ({
   context,
 }) => {
   const sender = await context.newPage();
@@ -94,12 +94,12 @@ test('link negative: a wrong secret (correct room) → key-confirmation fails �
   const wrongSecret = randomBytes(16).toString('base64url');
   const receiver = await openJoiner(context, `#${token}.${wrongSecret}`);
 
-  // The joiner fails on the tag mismatch. The invite's creator counts the attempt and waits again
-  // with the SAME link (README § Invite: a failed link attempt is no longer the end of the invite).
+  // A link's secret cannot be mistyped, so a mismatch on it has no honest cause: the inviter's invite
+  // ends as compromised (README § Invite), not as one more counted attempt. The joiner fails too.
+  await expect(sender.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
+  await expect(sender.getByTestId('failure')).toHaveAttribute('data-variant', 'mismatch');
+  await expect(sender.getByTestId('failure')).toContainText('This channel may be compromised');
   await expect(receiver.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
-  await expect(sender.getByTestId('invite-attempts')).toHaveText('1 / 10 failed attempts', { timeout: 60_000 });
-  await expect(sender.getByTestId('status')).toHaveText('idle');
-  await expect(sender.getByTestId('link-url')).toHaveText(link);
 
   // Neither side ever rendered the file UI (only shown when connected) → no byte crossed.
   await expect(sender.getByTestId('file-input')).toHaveCount(0);
@@ -158,6 +158,13 @@ test('link field · an invalid link is answered under the field, Paste becomes C
   await expect(page.getByTestId('link-input')).toHaveValue('');
   await expect(page.getByTestId('link-error')).toHaveText('');
   await expect(page.getByTestId('link-paste-btn')).toBeVisible();
+
+  // Text that is not even a URL: answered by our line, not by the browser's own check of the field.
+  await page.getByTestId('link-input').fill('hello not a link');
+  await page.getByTestId('link-join-btn').click();
+  await expect(page.getByTestId('link-error')).toHaveText('That isn’t a valid hushsend link.');
+  await expect(page.getByTestId('link-clear-btn')).toBeVisible();
+  await page.getByTestId('link-clear-btn').click();
 
   // Pasted: the same answer, and the text stays in the field as the person's own.
   await page.evaluate(() => navigator.clipboard.writeText('not a link at all'));

@@ -238,17 +238,23 @@ export function MessageLine({
   testId,
   id,
   glyph = true,
-  live = true,
+  live = 'alert',
 }: {
   children?: ReactNode;
   testId?: string;
   id?: string;
   glyph?: boolean;
-  live?: boolean;
+  /** `alert` interrupts; `polite` waits its turn — for a line that changes as the person types */
+  live?: 'alert' | 'polite' | false;
 }): ReactElement {
   const has = children !== undefined && children !== null && children !== false && children !== '';
   return (
-    <p className="hs-msg" id={id} role={live ? 'alert' : undefined} data-testid={testId}>
+    <p
+      className="hs-msg"
+      id={id}
+      role={live === 'alert' ? 'alert' : live === 'polite' ? 'status' : undefined}
+      data-testid={testId}
+    >
       {has && glyph && <Glyph name="alert" size={15} className="hs-msg__glyph" />}
       {has && children}
     </p>
@@ -347,6 +353,7 @@ export function CopyPill({
   size,
   className,
   disabled,
+  glyph = true,
 }: {
   value: string;
   label: string;
@@ -355,6 +362,8 @@ export function CopyPill({
   size?: 'md' | 'sm';
   className?: string;
   disabled?: boolean;
+  /** the ⧉ → ✓ glyph; off where the pill must stay one short line (the phone's room column) */
+  glyph?: boolean;
 }): ReactElement {
   const t = useT();
   const [copied, setCopied] = useState(false);
@@ -376,9 +385,11 @@ export function CopyPill({
       onClick={() => void onCopy()}
       aria-live="polite"
     >
-      <span className={`hs-flip${copied ? ' hs-flip--on' : ''}`}>
-        <Glyph name={copied ? 'check' : 'copy'} size={16} />
-      </span>
+      {glyph && (
+        <span className={`hs-flip${copied ? ' hs-flip--on' : ''}`}>
+          <Glyph name={copied ? 'check' : 'copy'} size={16} />
+        </span>
+      )}
       {copied ? t('copied') : label}
     </Pill>
   );

@@ -269,3 +269,28 @@ export async function startReconnect(a: Page, b: Page): Promise<void> {
   await expect(a.getByTestId('room-code')).toHaveCount(0); // nothing to carry — no code, ever
   await b.getByTestId('reconnect-btn').click();
 }
+
+/**
+ * Runs in the page, before the app: every value the status beacon (`status`) ever shows, in order,
+ * in `window.__statuses`. "Idle now" says nothing about what came before — a creator whose attempt
+ * failed is reset to idle — so a test that must prove a side never reached `connected` reads this.
+ */
+export function recordStatuses(): void {
+  const w = window as unknown as { __statuses: string[] };
+  w.__statuses = [];
+  const take = (): void => {
+    const v = document.querySelector('[data-testid="status"]')?.textContent ?? null;
+    if (v !== null && w.__statuses[w.__statuses.length - 1] !== v) w.__statuses.push(v);
+  };
+  const start = (): void => {
+    take();
+    new MutationObserver(take).observe(document.body, { subtree: true, childList: true, characterData: true });
+  };
+  if (document.body) start();
+  else document.addEventListener('DOMContentLoaded', start);
+}
+
+/** What `recordStatuses` saw on this page. */
+export async function statusesOf(page: Page): Promise<string[]> {
+  return page.evaluate(() => (window as unknown as { __statuses?: string[] }).__statuses ?? []);
+}

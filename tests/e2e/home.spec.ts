@@ -60,6 +60,8 @@ test('words: the fields replace their button, the line names the bad ones, Cance
   await expect(page.getByTestId('enter-words-btn')).toHaveCount(0);
   await expect(page.getByTestId('word-input-0')).toBeFocused();
   await expect(page.getByTestId('words-error')).toHaveText('');
+  // A line that changes as the person types waits its turn with a screen reader.
+  await expect(page.getByTestId('words-error')).toHaveAttribute('role', 'status');
 
   const scanBefore = await placeOf(page, 'scan-qr-btn');
   await page.getByTestId('word-input-2').fill('spx');
@@ -121,8 +123,13 @@ test('a code entry holds the home; its Cancel stays live and brings the home bac
   await page.goto('/');
   await holdEntries(page);
   await page.getByTestId('room-sas-input').fill('4827');
+  const fieldBefore = await placeOf(page, 'room-sas-input');
   await page.getByTestId('join-room-sas-btn').click();
   await expect(page.getByTestId('status')).toHaveText('joining');
+  // Cancel takes Join's slot without moving the field's edge.
+  expect(await placeOf(page, 'room-sas-input')).toEqual(fieldBefore);
+  // Every held control looks held — the link field's edge too.
+  await expect(page.locator('.hs-linkfield')).toHaveClass(/hs-linkfield--held/);
 
   // Held: nothing on the home can be reached — except the code's Cancel, in Join's place.
   await expect(page.getByTestId('code-cancel-btn')).toBeFocused();
@@ -130,13 +137,15 @@ test('a code entry holds the home; its Cancel stays live and brings the home bac
   for (const id of ['room-sas-input', 'link-input', 'enter-words-btn', 'scan-qr-btn', 'invite-btn', 'privacy-toggle']) {
     expect(await reachable(page, id), id).toBe(false);
   }
-  await expect(page.getByTestId('join-room-sas-btn')).toHaveCount(0);
+  await expect(page.getByTestId('join-room-sas-btn')).toBeHidden();
 
   await page.getByTestId('code-cancel-btn').click();
   await expect(page.getByTestId('status')).toHaveText('idle');
   await expect(page.getByTestId('room-sas-input')).toHaveValue('');
   expect(await reachable(page, 'invite-btn')).toBe(true);
-  await expect(page.getByTestId('code-cancel-btn')).toHaveCount(0);
+  await expect(page.getByTestId('code-cancel-btn')).toBeHidden();
+  expect(await reachable(page, 'code-cancel-btn')).toBe(false);
+  await expect(page.locator('.hs-linkfield')).not.toHaveClass(/hs-linkfield--held/);
 });
 
 test('a words entry holds the home with the words; their Cancel ends the attempt and collapses them', async ({
@@ -180,4 +189,59 @@ test('a link entry holds the home; Cancel sits in the field in place of Paste, a
   await expect(page.getByTestId('status')).toHaveText('idle');
   await expect(page.getByTestId('link-cancel-btn')).toHaveCount(0);
   expect(await reachable(page, 'link-input')).toBe(true);
+});
+
+test('the scanner lets the camera go while the tab is hidden and takes it again when it is back', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __gum: number; __stopped: number; __hidden: boolean };
+    w.__gum = 0;
+    w.__stopped = 0;
+    w.__hidden = false;
+    Object.defineProperty(document, 'visibilityState', { get: () => (w.__hidden ? 'hidden' : 'visible') });
+    const md = navigator.mediaDevices;
+    if (md) {
+      md.getUserMedia = async () => {
+        w.__gum += 1;
+        const canvas = document.createElement('canvas');
+        canvas.width = 64;
+        canvas.height = 64;
+        canvas.getContext('2d')!.fillRect(0, 0, 64, 64);
+        const stream = canvas.captureStream(5);
+        for (const track of stream.getTracks()) {
+          const stop = track.stop.bind(track);
+          track.stop = () => {
+            w.__stopped += 1;
+            stop();
+          };
+        }
+        return stream;
+      };
+    }
+  });
+  await page.goto('/');
+  await page.getByTestId('scan-qr-btn').click();
+  const counts = (): Promise<{ gum: number; stopped: number }> =>
+    page.evaluate(() => {
+      const w = window as unknown as { __gum: number; __stopped: number };
+      return { gum: w.__gum, stopped: w.__stopped };
+    });
+  await expect.poll(async () => (await counts()).gum).toBeGreaterThan(0);
+  await page.waitForTimeout(300);
+  const opened = await counts();
+  const live = opened.gum - opened.stopped; // StrictMode in DEV opens and closes once more
+
+  await page.evaluate(() => {
+    (window as unknown as { __hidden: boolean }).__hidden = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect.poll(async () => (await counts()).stopped).toBe(opened.stopped + live);
+
+  await page.evaluate(() => {
+    (window as unknown as { __hidden: boolean }).__hidden = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect.poll(async () => (await counts()).gum).toBeGreaterThan(opened.gum);
+  await expect(page.getByTestId('scan-camera-error')).toHaveCount(0);
 });

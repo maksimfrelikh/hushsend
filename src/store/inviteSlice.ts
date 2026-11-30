@@ -27,6 +27,10 @@ export interface InviteState {
   nat: NatCheckResult | null;
   /** an attempt through the invite is under way: it drives `connection`, the room is paused */
   engaged: boolean;
+  /** the session on screen came from this page's own codes (the invite or the room) — set when a
+   *  wait becomes the session, kept through its failure, gone with it. A failure screen offers new
+   *  codes only to that side, never to somebody who joined another person's codes. */
+  ownSession: boolean;
 }
 
 const initialState: InviteState = {
@@ -35,6 +39,7 @@ const initialState: InviteState = {
   attempts: { count: 0, max: 0 },
   nat: null,
   engaged: false,
+  ownSession: false,
 };
 
 const slice = createSlice({
@@ -74,6 +79,9 @@ const slice = createSlice({
     },
     engaged(state, action: PayloadAction<boolean>) {
       state.engaged = action.payload;
+    },
+    ownSession(state, action: PayloadAction<boolean>) {
+      state.ownSession = action.payload;
     },
     reset: () => initialState,
   },

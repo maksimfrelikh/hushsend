@@ -147,11 +147,15 @@ export class InviteCoordinator {
     void this.room.ctrl.createRoomSession();
   }
 
-  /** Close both waits. A session in progress is left alone. */
+  /** Close both waits. A session in progress is left alone. With nothing left open — codes that
+   *  expired or never reached the server too — the block is emptied, so the screen is the home. */
   cancelInvite(): void {
     if (this.pair?.lens.mode === 'waiting') this.closePair('none');
     if (this.room?.lens.mode === 'waiting') this.closeRoom('none');
-    if (!this.pair && !this.room) this.clearTtl();
+    if (!this.pair && !this.room) {
+      this.clearTtl();
+      this.dispatch(inviteActions.reset());
+    }
   }
 
   /** New codes: close both waits and open a new generation. */
@@ -300,6 +304,7 @@ export class InviteCoordinator {
     this.roomPaused = false;
     room.lens.mode = 'direct';
     this.active = room.ctrl;
+    this.dispatch(inviteActions.ownSession(true));
     this.dispatch(connectionActions.createStarted({ method: 'room' }));
     this.dispatch(connectionActions.roomReady({ room: this.roomCode ?? '', credential: null }));
     this.dispatch(connectionActions.rosterSet(this.roomRoster));
@@ -319,6 +324,7 @@ export class InviteCoordinator {
     this.active = child.ctrl;
     this.roomPaused = true;
     this.dispatch(inviteActions.engaged(true));
+    this.dispatch(inviteActions.ownSession(true));
     this.dispatch(
       connectionActions.createStarted({ method: info.via === 'word' ? 'words' : 'link' }),
     );
@@ -339,6 +345,7 @@ export class InviteCoordinator {
     this.active = this.main;
     this.roomPaused = false;
     this.dispatch(inviteActions.engaged(false));
+    this.dispatch(inviteActions.ownSession(false));
     this.dispatch(connectionActions.reset());
     if (this.ttlFired) {
       this.closePair('expired');
@@ -478,10 +485,12 @@ export class InviteCoordinator {
     });
   }
 
-  /** Close both waits without a word to `connection` (an entry is about to use it). */
+  /** Close both waits without a word to `connection` (an entry is about to use it). With nothing
+   *  left open the block is emptied — expired or lost codes must not outlive the entry. */
   private closeWaits(): void {
     if (this.pair?.lens.mode === 'waiting') this.closePair('none');
     if (this.room?.lens.mode === 'waiting') this.closeRoom('none');
+    if (!this.pair && !this.room) this.dispatch(inviteActions.reset());
   }
 
   /** The session on screen came from a wait: end it (its dispose resets `connection`) and close what

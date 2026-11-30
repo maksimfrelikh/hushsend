@@ -281,7 +281,8 @@ function RoomColumn({ invite, big }: { invite: InviteState; big: boolean }): Rea
     <div className={big ? 'hs-room hs-room--big' : 'hs-room'} aria-busy={state === 'creating' || undefined}>
       <h2 className={big ? 'hs-h3' : 'hs-invite__h4'}>{t('roomTitle')}</h2>
       {big && <Space h={4} />}
-      <p className="hs-meta">{lost ? t('serverLostTitle') : t('roomCaption')}</p>
+      {/* beside the QR on the phone the column is narrow: the short words there */}
+      <p className="hs-meta">{lost ? t(big ? 'serverLostTitle' : 'roomNoConnection') : t('roomCaption')}</p>
       <Space h={big ? 12 : 6} />
       {lost ? (
         <Pill size="sm" testId="retry-server-btn" onClick={() => session.retryServer()}>
@@ -308,6 +309,8 @@ function RoomColumn({ invite, big }: { invite: InviteState; big: boolean }): Rea
             value={code ?? ''}
             label={t('copyCode')}
             size={big ? 'md' : 'sm'}
+            glyph={big}
+            className={big ? undefined : 'hs-pill--tight'}
             testId="copy-code-btn"
             disabled={!code}
           />

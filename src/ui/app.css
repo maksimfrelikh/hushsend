@@ -247,6 +247,11 @@
   padding: 6px 16px;
   font-size: calc(var(--t-body) * 0.875);
 }
+/* one short line in a narrow column (Copy code beside the phone's QR) */
+.hs-pill--tight {
+  padding-inline: 12px;
+  white-space: nowrap;
+}
 @media (pointer: coarse) {
   .hs-pill--sm {
     min-height: 44px;
@@ -400,6 +405,24 @@
 .hs-form-row {
   display: flex;
   gap: 10px;
+}
+/* one slot for two pills that take turns (Join · Cancel): as wide as the wider, the other hidden */
+.hs-slot {
+  display: grid;
+  flex: none;
+}
+.hs-slot > * {
+  grid-area: 1 / 1;
+  display: flex;
+}
+.hs-slot > * > * {
+  flex: 1 1 auto;
+}
+.hs-slot > * .hs-pill {
+  width: 100%;
+}
+.hs-slot__off {
+  visibility: hidden;
 }
 .hs-form-col {
   display: flex;
@@ -824,6 +847,10 @@
   font-size: var(--t-lead);
   font-weight: var(--w-strong);
 }
+/* "Word 1…5" in the regular weight; only a typed word is strong */
+.hs-field__input::placeholder {
+  font-weight: normal;
+}
 /* a field whose letters begin no word: the alert glyph inside, 12px from the right edge; the ring
    stays the focus alone */
 .hs-field__input--invalid {
@@ -864,7 +891,8 @@
   position: absolute;
   left: 0;
   right: 0;
-  top: calc(100% + 6px);
+  /* from the next field's top edge, over whole fields only: two fields (44 + 8 + 44) or three */
+  top: calc(100% + 8px);
   z-index: var(--z-nav);
   display: flex;
   flex-direction: column;
@@ -872,6 +900,12 @@
   border: 1px solid var(--fg);
   border-radius: var(--r-sm);
   background: var(--bg);
+}
+.hs-listbox--2 {
+  min-height: 96px;
+}
+.hs-listbox--3 {
+  min-height: 148px;
 }
 .hs-option {
   display: flex;
@@ -1080,6 +1114,10 @@
 }
 .hs-popover :focus-visible {
   outline-color: var(--ink-fg);
+}
+/* its ring inside the button, clear of the popover's edge */
+.hs-popover__close:focus-visible {
+  outline-offset: -2px;
 }
 
 /* ---------- Room lobby ---------- */

@@ -16,7 +16,7 @@ export const SCAN_ERRORS_IN_A_ROW = 30;
 /**
  * The QR scanner of the home screen: the viewfinder that replaces "Scan a QR code" in place. The camera
  * is asked for only now — when this mounts — and released when it unmounts (Cancel, the words opened
- * instead, or the join under way). It reads QR codes from a `getUserMedia` stream with the decoder of
+ * instead, or the join under way) and while the tab is hidden. It reads QR codes from a `getUserMedia` stream with the decoder of
  * `createQrDetector` (`zxingWasm.ts`: the browser's own `BarcodeDetector` where it decodes QR codes, the
  * self-hosted zxing-wasm ponyfill elsewhere, loaded lazily) and hands the FIRST valid hushsend link to
  * `onLink`, once; anything else in front of the camera is ignored.
@@ -31,17 +31,28 @@ export function Scanner({ onLink }: { onLink: (link: ParsedLink) => void }): Rea
   const [unavailable, setUnavailable] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const onLinkRef = useRef(onLink);
+  const found = useRef(false); // one link, once — across a camera reopened after the tab was hidden
   useEffect(() => {
     onLinkRef.current = onLink;
   }, [onLink]);
 
+  // A hidden tab lets the camera go (its light off, nothing read); back in view it opens again.
+  const [visible, setVisible] = useState(
+    () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
+  );
   useEffect(() => {
+    const on = (): void => setVisible(document.visibilityState !== 'hidden');
+    document.addEventListener('visibilitychange', on);
+    return () => document.removeEventListener('visibilitychange', on);
+  }, []);
+
+  useEffect(() => {
+    if (!visible || found.current) return;
     let stream: MediaStream | null = null;
     let raf = 0;
     let detector: Awaited<ReturnType<typeof createQrDetector>> | null = null;
     let cancelled = false;
     let errorsInARow = 0;
-    let found = false;
 
     const stop = (): void => {
       cancelled = true;
@@ -57,8 +68,8 @@ export function Scanner({ onLink }: { onLink: (link: ParsedLink) => void }): Rea
         errorsInARow = 0;
         for (const c of codes) {
           const parsed = parseLink(c.rawValue);
-          if (parsed && !found) {
-            found = true;
+          if (parsed && !found.current) {
+            found.current = true;
             stop(); // the camera is not needed once the link is read
             onLinkRef.current(parsed);
             return;
@@ -114,8 +125,11 @@ export function Scanner({ onLink }: { onLink: (link: ParsedLink) => void }): Rea
     };
 
     void start();
-    return stop;
-  }, []);
+    return () => {
+      stop();
+      setStreaming(false);
+    };
+  }, [visible]);
 
   return (
     <div

@@ -118,6 +118,8 @@ export const STR = {
   qrAlt: { en: 'QR code of the invite link' },
   roomTitle: { en: 'Room', ru: 'Комната' },
   roomCaption: { en: 'up to 8 devices' },
+  /** the room alone could not reach the server, in the narrow column beside the phone's QR */
+  roomNoConnection: { en: 'No connection' },
   codesExpiredTitle: { en: 'These codes expired' },
   codesExpiredDesc: {
     en: 'The QR code, link, words and room code work for 10 minutes. Get new ones to invite a device.',

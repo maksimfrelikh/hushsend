@@ -116,7 +116,8 @@ export function WordPicker({ onComplete }: { onComplete: (words: string[]) => vo
         </div>
       </Held>
       <div className="hs-space" style={{ height: 6 }} aria-hidden="true" />
-      <MessageLine id={errorId} testId="words-error">
+      {/* polite: it changes as the person types, and must not interrupt every keystroke */}
+      <MessageLine id={errorId} testId="words-error" live="polite">
         {error}
       </MessageLine>
     </>
@@ -184,6 +185,9 @@ function WordField({
   );
   const completion = !valid && matches.length > 0 ? matches[0] : null;
   const listOpen = touch && active && !valid && matches.length > 0;
+  // The list lies over the fields below; it ends on a field's bottom edge, never across a field, so no
+  // strip of one shows under it (one option covers two fields, two or three cover three).
+  const listRows = matches.length <= 1 ? 2 : 3;
   const selected = Math.min(activeOpt, Math.max(matches.length - 1, 0));
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>): void => {
@@ -246,7 +250,7 @@ function WordField({
           id={listId}
           role="listbox"
           aria-label={t('suggestionsAria')}
-          className="hs-listbox"
+          className={`hs-listbox hs-listbox--${listRows}`}
           data-testid={`word-suggest-${index}`}
         >
           {matches.map((w, i) => (

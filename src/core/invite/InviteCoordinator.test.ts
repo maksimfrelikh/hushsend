@@ -55,7 +55,7 @@ import connection from '../../store/connectionSlice';
 import transfer from '../../store/transferSlice';
 import history from '../../store/historySlice';
 import dev from '../../store/devSlice';
-import invite from '../../store/inviteSlice';
+import invite, { codesBlockState } from '../../store/inviteSlice';
 import type { PrivacyMode } from '../iceServers';
 
 const DIRECT = "couldn't connect directly (Max privacy)";
@@ -389,6 +389,87 @@ describe('an entry while the waits are open', () => {
     destroyedThenClosed(p.roomId);
     await settle();
     expect(p.conn()).toMatchObject({ status: 'pairing', method: 'link' });
+  });
+});
+
+describe('cancelInvite (Back on Invite)', () => {
+  it('while waiting: both waits destroyed and closed, the block empty — the screen is the home', async () => {
+    const p = await started();
+    p.co.cancelInvite();
+    destroyedThenClosed(p.pairId);
+    destroyedThenClosed(p.roomId);
+    expect(openIds()).toEqual([]);
+    expect(codesBlockState(p.inv())).toBe('none');
+    expect(p.conn().status).toBe('idle');
+  });
+
+  it('after the codes expired: nothing is open, and the block is emptied all the same', async () => {
+    const p = await started();
+    await settle(INVITE_TTL_MS);
+    expect(codesBlockState(p.inv())).toBe('expired');
+    p.co.cancelInvite();
+    expect(codesBlockState(p.inv())).toBe('none');
+    expect(p.inv().attempts).toEqual({ count: 0, max: 0 });
+  });
+
+  it('after the server could not be reached: the block is emptied', async () => {
+    hub.connectFail = true;
+    const p = page();
+    p.co.startInvite();
+    await settle();
+    expect(codesBlockState(p.inv())).toBe('lost');
+    p.co.cancelInvite();
+    expect(codesBlockState(p.inv())).toBe('none');
+  });
+
+  it('an entry after the codes expired (a link from the address bar) empties the block too', async () => {
+    const other = device();
+    void other.sc.createRoomSession();
+    await settle();
+    const p = await started();
+    await settle(INVITE_TTL_MS);
+    void p.co.joinRoomSession(other.conn().room!);
+    expect(codesBlockState(p.inv())).toBe('none');
+    await settle();
+    expect(p.conn()).toMatchObject({ status: 'awaitingPeer', method: 'room' });
+  });
+
+  it('leaves an attempt under way alone', async () => {
+    const p = await started();
+    await joinByToken(p);
+    expect(p.conn().status).toBe('pairing');
+    p.co.cancelInvite();
+    expect(p.conn().status).toBe('pairing');
+    expect(p.inv().pair.state).toBe('ready');
+  });
+});
+
+describe('an attempt that ends the invite as compromised', () => {
+  it('a refused description: connection fails as tampered, the room goes with it, the session is marked as this page\'s own', async () => {
+    const p = await started();
+    await joinByWord(p);
+    pcOf(p.pairCtrl()).handlers.onTampered?.(
+      'the connection description was tampered with — it must name exactly one certificate (possible man-in-the-middle)',
+    );
+    await settle();
+    expect(p.conn()).toMatchObject({ status: 'failed' });
+    expect(p.conn().error).toMatch(/tampered with/);
+    destroyedThenClosed(p.pairId);
+    destroyedThenClosed(p.roomId);
+    expect(p.inv()).toMatchObject({ engaged: false, ownSession: true });
+    expect(codesBlockState(p.inv())).toBe('none');
+    p.co.regenerate(); // the screen's way on: new codes
+    await settle();
+    expect(p.inv().pair.state).toBe('ready');
+    expect(p.inv().ownSession).toBe(false);
+  });
+
+  it('a joiner of somebody else\'s codes is not marked as its own session', async () => {
+    const q = page();
+    void q.co.joinWordsSession(['bathrobe', 'gadget', 'spider', 'ladder', 'digit']);
+    await settle(1_000);
+    expect(q.conn().status).toBe('failed');
+    expect(q.inv().ownSession).toBe(false);
   });
 });
 

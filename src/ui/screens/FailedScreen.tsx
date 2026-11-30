@@ -47,6 +47,9 @@ export function FailedScreen(): ReactElement {
   const peerAsksRelay = useAppSelector((s) => s.connection.peerAsksRelay);
   // Whether this session ever had a file on the wire (the connection-lost variant then shows it).
   const hadTransfer = useAppSelector((s) => s.transfer.phase !== 'idle' && !!s.transfer.fileName);
+  // The session came from this page's own codes: only that side is offered new ones. Somebody who
+  // joined another person's codes goes home — it must not turn into the inviter.
+  const ownCodes = useAppSelector((s) => s.invite.ownSession);
 
   if (reconnectOutcome === 'key-changed') {
     return (
@@ -70,15 +73,19 @@ export function FailedScreen(): ReactElement {
 
   const lower = error.toLowerCase();
   const isMismatch = /(match|man-in-the-middle|tamper|mismatch|compromis)/.test(lower);
+  // Not when the room's owner ended it under us: let go of (4013, after a failed attempt) or destroyed
+  // (4010 'destroyed' — the invite ended, as compromised among other reasons). The network did nothing
+  // wrong there, so that reads as the plain "Couldn't connect".
+  const isEndedByOwner = /code 4013|code 4010: destroyed/.test(lower);
   // Our own code ran out while we waited in its room with nobody engaged — keyed off the stable
   // WAIT_EXPIRED_REASON marker, and checked BEFORE the joiner's generic not-found/expired below.
   const isWaitExpired = /nobody joined/.test(lower);
   // A room answer: gone (4009 / a dead token), expired (4010), full (4002).
-  const isExpired = /(not found|expired|4009|4010|4002|room full)/.test(lower);
+  const isExpired = /(not found|expired|4009|4010|4002|room full)/.test(lower) && !isEndedByOwner;
   // Any OTHER signaling close — 1006 above all: the network or the server went away while pairing.
   // It used to fall into `expired` ("Room not found or code expired — Check the digits") and told a
   // person who typed no digits to check them (docs/history/ux-fixes.md, the Android emulator).
-  const isServerLost = /signaling closed/.test(lower);
+  const isServerLost = /signaling closed/.test(lower) && !isEndedByOwner;
   // Max-privacy STRICT model: a direct ICE failure is terminal (Max-privacy never relays). Surface a
   // hint to switch to Reliable. Keyed off the stable reason DIRECT_FAIL_REASON sets in the core.
   const isDirectFail = /connect directly|max privacy/.test(lower);
@@ -238,9 +245,24 @@ export function FailedScreen(): ReactElement {
               {t('backHome')}
             </TextLink>
           </>
-        ) : // Fresh words fix a CODE problem (wrong, spent, expired). A lost connection is not one — the
-        // words did their job — and neither is a browser without WebRTC, so both get the plain exit.
-        method === 'words' && variant !== 'lost' && variant !== 'noWebrtc' && variant !== 'noRelayPath' ? (
+        ) : variant === 'mismatch' && ownCodes ? (
+          // This page's invite ended as compromised: its codes are gone; the way on is new ones.
+          <>
+            <Pill variant="primary" block testId="start-over-btn" onClick={() => session.regenerate()}>
+              {t('startOver')}
+            </Pill>
+            <TextLink testId="reset-btn" onClick={() => session.dispose()}>
+              {t('backHome')}
+            </TextLink>
+          </>
+        ) : // Fresh words fix a CODE problem (wrong, spent, expired) — for the side whose codes they were.
+        // A lost connection is not one — the words did their job — and neither is a browser without
+        // WebRTC, so both get the plain exit.
+        method === 'words' &&
+          ownCodes &&
+          variant !== 'lost' &&
+          variant !== 'noWebrtc' &&
+          variant !== 'noRelayPath' ? (
           <>
             <Pill
               variant="primary"

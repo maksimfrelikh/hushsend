@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import * as QRCode from 'qrcode';
 import { locateZxingWasm, nativeQrDetector, withZxingFallback, ZXING_READER_WASM_URL } from './zxingWasm';
+import { QR_OPTIONS, linkToQrSvg } from './qr';
 
 /**
  * ABI gate — the glue `barcode-detector` inlines and the `.wasm` WE vendor must be the same zxing-wasm
@@ -80,6 +81,28 @@ describe('zxing WASM ABI gate (the vendored reader matches the bundled glue)', (
     const ImageDataCtor = (globalThis as unknown as { ImageData: new (d: Uint8ClampedArray, w: number, h: number) => ImageData }).ImageData;
     const codes = await detector.detect(new ImageDataCtor(data, px, px));
     expect(codes.map((c) => c.rawValue)).toContain(link);
+
+    // The Invite screen's QR (2026-11-29): no quiet zone from the library (QR_OPTIONS), the white tile's
+    // own padding around it — 10px around a 198px code on the phone, so ~2 modules of white. Drawn at
+    // that geometry, it still decodes.
+    const real = `http://localhost:5291/#${'Ab_9'.repeat(5)}Cd.${'Ef-1'.repeat(5)}Gh`;
+    const inviteQr = QRCode.create(real, QR_OPTIONS);
+    const n = inviteQr.modules.size;
+    const codePx = 198;
+    const pad = 10;
+    const side = codePx + 2 * pad;
+    const pixels = new Uint8ClampedArray(side * side * 4).fill(255);
+    for (let y = 0; y < codePx; y++) {
+      for (let x = 0; x < codePx; x++) {
+        if (!inviteQr.modules.get(Math.floor((y * n) / codePx), Math.floor((x * n) / codePx))) continue;
+        const i = ((y + pad) * side + (x + pad)) * 4;
+        pixels[i] = pixels[i + 1] = pixels[i + 2] = 0;
+      }
+    }
+    const read = await detector.detect(new ImageDataCtor(pixels, side, side));
+    expect(read.map((c) => c.rawValue)).toContain(real);
+    // …and the SVG the app draws carries no margin of its own: its viewBox is the modules alone.
+    expect(await linkToQrSvg(real)).toContain(`viewBox="0 0 ${n} ${n}"`);
   }, 30_000);
 });
 

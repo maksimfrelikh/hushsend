@@ -1,5 +1,5 @@
 import { test, expect, type Browser, type Page, type BrowserContext } from '@playwright/test';
-import { BASE, createLink, createWords, fragmentOf, pickWords } from './helpers';
+import { BASE, createLink, createWords, fragmentOf, pickWords, recordStatuses, statusesOf } from './helpers';
 
 // Every tab here holds a LIVE WebRTC connection: even after its signaling socket closes on connect,
 // the PeerConnection keeps running ICE keepalives and DTLS. A context that is never closed therefore
@@ -89,6 +89,7 @@ async function openRelayGatedTab(browser: Browser, url: string): Promise<Page> {
   const context = await browser.newContext({ baseURL: BASE });
   openContexts.push(context);
   const page = await context.newPage();
+  await page.addInitScript(recordStatuses);
   await page.goto(`${BASE}${url}`);
   return page;
 }
@@ -113,8 +114,11 @@ test('max-privacy · a relayed path is refused at channel-open — terminal, wit
   await expect(sender.getByTestId('invite-attempts')).toHaveText('1 / 10 failed attempts', { timeout: 60_000 });
   await expect(sender.getByTestId('status')).toHaveText('idle');
 
-  // NOT ONE BYTE crossed: the transfer UI renders only at `connected`, so its absence is structural.
+  // NOT ONE BYTE crossed: the transfer UI renders only at `connected`, so its absence is structural —
+  // and neither side was EVER `connected` (the creator is idle again now, so the history is the proof).
+  expect(await statusesOf(sender)).toContain('pairing');
   for (const page of [sender, receiver]) {
+    expect(await statusesOf(page)).not.toContain('connected');
     await expect(page.getByTestId('file-input')).toHaveCount(0);
     await expect(page.getByTestId('transfer-phase')).toHaveCount(0);
   }

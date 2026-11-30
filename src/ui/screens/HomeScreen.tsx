@@ -235,22 +235,31 @@ function CodeEntry({
             autoComplete="off"
           />
         </Held>
-        {cancelLive ? (
-          <Pill ref={cancelRef} testId="code-cancel-btn" onClick={onCancel}>
-            {t('cancel')}
-          </Pill>
-        ) : (
-          <Held inline>
-            <Pill
-              type="submit"
-              variant={ok ? 'primary' : 'secondary'}
-              testId="join-room-sas-btn"
-              disabled={!ok}
-            >
-              {t('joinBtn')}
+        {/* Join and Cancel share one slot as wide as the wider of the two, so the field keeps its
+            width when Cancel takes Join's place; the one not in use is hidden and unreachable. */}
+        <div className="hs-slot">
+          <div className={cancelLive ? 'hs-slot__off' : undefined} aria-hidden={cancelLive || undefined}>
+            <Held inline on={cancelLive}>
+              <Pill
+                type="submit"
+                variant={ok ? 'primary' : 'secondary'}
+                testId="join-room-sas-btn"
+                disabled={!ok}
+              >
+                {t('joinBtn')}
+              </Pill>
+            </Held>
+          </div>
+          <div
+            className={cancelLive ? undefined : 'hs-slot__off'}
+            aria-hidden={!cancelLive || undefined}
+            inert={!cancelLive}
+          >
+            <Pill ref={cancelRef} testId="code-cancel-btn" onClick={onCancel}>
+              {t('cancel')}
             </Pill>
-          </Held>
-        )}
+          </div>
+        </div>
       </form>
     </>
   );

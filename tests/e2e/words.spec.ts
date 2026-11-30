@@ -2,7 +2,7 @@ import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createWords as readCreatedWords, pickWords } from './helpers';
+import { createWords as readCreatedWords, pickWords, recordStatuses, statusesOf } from './helpers';
 
 /**
  * Step-3b "words" method, end to end through two Chromium tabs:
@@ -30,6 +30,7 @@ async function createWords(
   extraQuery = '',
 ): Promise<{ sender: Page; words: string[] }> {
   const sender = await context.newPage();
+  await sender.addInitScript(recordStatuses);
   await sender.goto(`/?forceBlob=1${extraQuery ? `&${extraQuery}` : ''}`);
   const words = await readCreatedWords(sender);
   return { sender, words };
@@ -37,6 +38,7 @@ async function createWords(
 
 async function joinWithWords(context: BrowserContext, words: string[]): Promise<Page> {
   const receiver = await context.newPage();
+  await receiver.addInitScript(recordStatuses);
   await receiver.goto('/?forceBlob=1');
   await pickWords(receiver, words);
   return receiver;
@@ -105,7 +107,11 @@ test('wrong words: correct rendezvous, wrong secret → B fails; A counts the at
   await expect(sender.getByTestId('status')).toHaveText('idle');
   await expect(sender.getByTestId('invite-words')).toHaveText(words.join(' '));
 
-  // Neither side ever rendered the file UI (only shown when connected) → no byte crossed.
+  // Neither side ever reached `connected` (the creator was reset to idle after the attempt, so its
+  // status now proves nothing — the recorded history does), and no file UI ever rendered.
+  expect(await statusesOf(sender)).toContain('pairing');
+  expect(await statusesOf(sender)).not.toContain('connected');
+  expect(await statusesOf(receiver)).not.toContain('connected');
   await expect(sender.getByTestId('file-input')).toHaveCount(0);
   await expect(receiver.getByTestId('file-input')).toHaveCount(0);
 });
@@ -131,10 +137,19 @@ test('rate limit: failed attempts up to the cap invalidate the rendezvous (attac
   await expect(capper.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
   await expect(sender.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
   await expect(sender.getByTestId('error')).toContainText('attempts');
+  // New words are offered to the side whose words they were — never to somebody who typed them in.
+  await expect(sender.getByTestId('new-words-btn')).toBeVisible();
+  await expect(capper.getByTestId('new-words-btn')).toHaveCount(0);
+  await expect(capper.getByTestId('reset-btn')).toBeVisible();
   await capper.close();
 
   // The word is gone: a later join — even with the CORRECT words — can't find the room.
   const late = await joinWithWords(context, words);
   await expect(late.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
   await expect(sender.getByTestId('file-input')).toHaveCount(0); // A never connected
+
+  // A's "New words": a new invite, new words.
+  await sender.getByTestId('new-words-btn').click();
+  await expect(sender.getByTestId('invite-words')).not.toHaveText(words.join(' '), { timeout: 30_000 });
+  await expect(sender.getByTestId('invite-words')).toHaveText(/^(\S+ ){4}\S+$/);
 });

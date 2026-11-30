@@ -269,7 +269,7 @@ describe('exactly one secret per attempt — the two closed checks', () => {
 });
 
 describe('one counter across both names, a kick after each failure, destroy at the cap', () => {
-  it('a wrong guess by the word and a wrong secret by the token count against the same invite', async () => {
+  it('a wrong guess by the word and a guest by the token that leaves count against the same invite', async () => {
     const a = await made();
     const aId = a.internals.signaling!.id;
     const b1 = await joinByWord(a, /* wrong */ true);
@@ -282,13 +282,13 @@ describe('one counter across both names, a kick after each failure, destroy at t
     expect(codes(a).state).toBe('ready');
     expect(a.internals.method).toBe('invite');
 
-    const b2 = await joinByToken(a, new Uint8Array(16).fill(9));
-    const b2Id = b2.internals.signaling!.id;
+    const b2 = await joinByToken(a);
     expect(a.calls.engaged).toEqual(['word', 'token']);
-    await openChannel(a, b2);
+    b2.sc.dispose(); // gone before any transport: its attempt ends, counted
+    await settle();
     expect(a.internals.established).toBe(false);
     expect(attempts(a)).toBe(2);
-    expect(hub.events).toContain(`kick ${aId} ${b2Id}`);
+    expect(codes(a).state).toBe('ready');
     expect(a.calls.failed).toEqual([]);
   });
 
@@ -305,6 +305,59 @@ describe('one counter across both names, a kick after each failure, destroy at t
     expect(hub.events.indexOf(`close ${aId}`)).toBeGreaterThan(destroy);
     expect(hub.rooms.has(word)).toBe(false);
     expect(hub.rooms.has(token)).toBe(false);
+  });
+});
+
+describe('what ends the invite for good, as compromised', () => {
+  it('a wrong secret by the TOKEN: no honest cause — failed as a mismatch, both names destroyed before close, not counted', async () => {
+    const a = await made();
+    const aId = a.internals.signaling!.id;
+    const [word, token] = [a.internals.invite!.word!, a.internals.invite!.token];
+    const b = await joinByToken(a, new Uint8Array(16).fill(9));
+    await openChannel(a, b);
+    await settle();
+    expect(a.internals.established).toBe(false);
+    expect(a.calls.attemptFailed).toBe(0);
+    expect(attempts(a)).toBe(0);
+    expect(a.calls.failed).toHaveLength(1);
+    expect(a.calls.failed[0][0]).toMatch(/key-confirmation mismatch/);
+    expect(a.state()).toMatchObject({ status: 'failed' });
+    const destroy = hub.events.indexOf(`destroy ${aId}`);
+    expect(destroy).toBeGreaterThanOrEqual(0);
+    expect(hub.events.indexOf(`close ${aId}`)).toBeGreaterThan(destroy);
+    expect(hub.rooms.has(word)).toBe(false);
+    expect(hub.rooms.has(token)).toBe(false);
+  });
+
+  it.each(['word', 'token'] as const)(
+    'a description refused by the one-fingerprint rule (by the %s): ended for good, not counted',
+    async (via) => {
+      const a = await made();
+      const aId = a.internals.signaling!.id;
+      await (via === 'word' ? joinByWord(a) : joinByToken(a));
+      pc(a).handlers.onTampered?.(
+        'the connection description was tampered with — it must name exactly one certificate (possible man-in-the-middle)',
+      );
+      await settle();
+      expect(a.internals.established).toBe(false);
+      expect(a.calls.attemptFailed).toBe(0);
+      expect(attempts(a)).toBe(0);
+      expect(a.calls.failed[0]?.[0]).toMatch(/tampered with/);
+      expect(a.state()).toMatchObject({ status: 'failed' });
+      const destroy = hub.events.indexOf(`destroy ${aId}`);
+      expect(destroy).toBeGreaterThanOrEqual(0);
+      expect(hub.events.indexOf(`close ${aId}`)).toBeGreaterThan(destroy);
+    },
+  );
+
+  it('a wrong guess by the WORDS stays a counted attempt (not compromise): the same codes, waiting again', async () => {
+    const a = await made();
+    const b = await joinByWord(a, /* wrong */ true);
+    await openChannel(a, b);
+    await settle();
+    expect(a.calls.failed).toEqual([]);
+    expect(a.calls.attemptFailed).toBe(1);
+    expect(codes(a).state).toBe('ready');
   });
 });
 

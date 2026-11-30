@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
+import { useContext, useEffect, useId, useRef, useState, type ReactElement } from 'react';
 import { useFocusTrap } from 'stark-ui-kit/react';
 import type { NatCheckResult } from '../../core/natCheck';
 import { useT } from '../prefs';
-import { Glyph } from '../ui';
+import { Glyph, ScreenBusy } from '../ui';
 
 /**
  * The network check's verdict on the Invite screen (core/natCheck.ts): this network is behind a
@@ -59,6 +59,13 @@ export function NatNotice({ nat, wide }: { nat: NatCheckResult | null; wide: boo
   useEffect(() => {
     if (!symmetric) setOpen(false);
   }, [symmetric]);
+
+  // The screen is held (an attempt began): the popover closes rather than stay open inside `inert`
+  // with the focus lost in it.
+  const busy = useContext(ScreenBusy);
+  useEffect(() => {
+    if (busy) setOpen(false);
+  }, [busy]);
 
   const full = nat?.ipv6 ? `${t('natWarning')} ${t('natWarningIpv6')}` : t('natWarning');
   const popover = open ? (

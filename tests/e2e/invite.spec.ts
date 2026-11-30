@@ -54,7 +54,7 @@ test('a wrong guess by the words: back on Invite with the SAME link, words and r
   await expect(c.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
 });
 
-test('a wrong link and wrong words count on ONE counter — they are one invite', async ({ context }) => {
+test('a wrong secret by the link ends the invite as compromised: both names are gone', async ({ context }) => {
   const a = await tab(context);
   const codes = await openInvite(a);
 
@@ -63,14 +63,18 @@ test('a wrong link and wrong words count on ONE counter — they are one invite'
   const token = codes.link.slice(hash + 1, codes.link.indexOf('.', hash));
   const b = await tab(context);
   await joinByLinkField(b, `${codes.link.slice(0, hash)}#${token}.${randomBytes(16).toString('base64url')}`, 'type');
+  await expect(a.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
+  await expect(a.getByTestId('failure')).toHaveAttribute('data-variant', 'mismatch');
   await expect(b.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
-  await expect(a.getByTestId('invite-attempts')).toHaveText('1 / 10 failed attempts', { timeout: 60_000 });
 
+  // Destroyed with it: the words and the room find nothing.
   const c = await tab(context);
-  await pickWords(c, wrong(codes.words));
-  await expect(c.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
-  await expect(a.getByTestId('invite-attempts')).toHaveText('2 / 10 failed attempts', { timeout: 60_000 });
-  expect(await readInvite(a)).toEqual(codes);
+  await pickWords(c, codes.words);
+  await expect(c.getByTestId('status')).toHaveText('failed', { timeout: 30_000 });
+  const d = await tab(context);
+  await joinSasRoom(d, codes.room);
+  await expect(d.getByTestId('status')).toHaveText('failed', { timeout: 30_000 });
+  await expect(d.getByTestId('failure')).toContainText('Room not found or code expired');
 });
 
 test('somebody enters the room: the creator is in the lobby, and the invite is gone ("no room" by its words)', async ({
@@ -177,4 +181,42 @@ test('a pick in the room while somebody pairs through the invite is answered "bu
   // The attempt through the invite was not disturbed by it.
   await expect(a.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
   await expect(b.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
+});
+
+test('Back from "These codes expired" goes home', async ({ context }) => {
+  const a = await tab(context, '&inviteTtlMs=3000');
+  await openInvite(a);
+  await expect(a.getByTestId('codes-expired')).toBeVisible({ timeout: 15_000 });
+  await a.getByTestId('invite-back-btn').click();
+  await expect(a.getByTestId('invite')).toHaveCount(0);
+  await expect(a.getByTestId('invite-btn')).toBeVisible();
+});
+
+test('Back from "Lost the connection to the server" goes home', async ({ context }) => {
+  const a = await tab(context);
+  await a.routeWebSocket(new RegExp(`:${process.env.E2E_SIGNALING_PORT ?? '8080'}(/|\\?|$)`), (ws) =>
+    ws.close({ code: 1011, reason: 'test: no server' }),
+  );
+  await a.getByTestId('invite-btn').click();
+  await expect(a.getByTestId('codes-lost')).toBeVisible({ timeout: 30_000 });
+  await a.getByTestId('invite-back-btn').click();
+  await expect(a.getByTestId('invite')).toHaveCount(0);
+  await expect(a.getByTestId('invite-btn')).toBeVisible();
+});
+
+test('a link from the address bar while the codes are expired: no expired Invite during the join or after it', async ({
+  context,
+}) => {
+  const a = await tab(context, '&inviteTtlMs=3000');
+  await openInvite(a);
+  await expect(a.getByTestId('codes-expired')).toBeVisible({ timeout: 15_000 });
+  const dead = `#${randomBytes(16).toString('base64url')}.${randomBytes(16).toString('base64url')}`;
+  await a.evaluate((frag) => {
+    window.location.hash = frag;
+  }, dead);
+  await expect(a.getByTestId('codes-expired')).toHaveCount(0);
+  await expect(a.getByTestId('status')).toHaveText('failed', { timeout: 30_000 });
+  await a.getByTestId('reset-btn').click();
+  await expect(a.getByTestId('invite-btn')).toBeVisible();
+  await expect(a.getByTestId('invite')).toHaveCount(0);
 });

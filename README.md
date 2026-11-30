@@ -361,7 +361,10 @@ is not something the architecture attempts to conceal.
   each leg and the check fails before a byte moves. A server that merely forwards sees ciphertext.
   The fingerprint that is MAC'd is the one certificate the peer's description names — a description
   naming more than one is refused — and the certificate DTLS accepted is checked against it when the
-  channel opens (since 2026-11-23, § Crypto).
+  channel opens (since 2026-11-23, § Crypto). The side that catches such an attempt is told it is an
+  attack ("This channel may be compromised"): on the creator of an invite a refused description, or a
+  key-confirmation mismatch by the link, ends the invite with its codes rather than counting one more
+  attempt (§ Invite — one link and one set of words for one receiver).
 - **No file bytes before authentication**, both directions, enforced in the core rather than the UI.
 - **The signaling socket closes the moment a pair authenticates**, for every method including
   reconnect. A server that stays off the path therefore learns no session duration.
@@ -1288,18 +1291,32 @@ UI. Code: `SessionController.createInviteSession` and the invite section after t
   (`holdsExactlyOneSecret`).
 - **Why a server lying about `via` gains nothing.** `via` is a hint from the untrusted server, never
   an input to authentication. Said `token` for a newcomer by the word: the creator confirms over S,
-  which the newcomer does not hold, under the link domain — the attempt fails, no CPace runs, nothing
-  derived from the words is sent. Said `word` for a newcomer by the token: the creator runs CPace
+  which the newcomer does not hold, under the link domain — the attempt fails (and, as a mismatch on
+  the link path, ends the invite as compromised — below), no CPace runs, nothing derived from the
+  words is sent. Said `word` for a newcomer by the token: the creator runs CPace
   against a peer that has no words — the attempt fails and is counted. Every CPace run against the
   secret words is still one counted attempt, under the same `MAX_PAIRING_ATTEMPTS` = 10.
 - **One counter, a kick, destroy at the cap.** Failures through either name count against the one
-  invite. After each, the creator frees the seat (`kick`, the server closes the newcomer with 4013),
-  puts the secret back in reserve and waits again with the SAME codes — a failed link attempt is no
-  longer the end of the invite, as it is of a plain link. A guest by the link that leaves before any
-  transport has ended its attempt too — counted, back to the same codes — even in Max privacy with
-  ICE under way, where a plain link reads it as the direct failure; ICE failing with the guest still
-  there stays that failure, with "Retry with relay". At the cap: `destroy` (both names go at
-  once), then the socket closes, and the failure reason is the words creator's `attempts`.
+  invite: a wrong guess by the words (CPace or key-confirmation mismatch on the word path), a guest
+  that leaves before any transport, a missing or unknown `via`, a cancelled attempt. After each, the
+  creator frees the seat (`kick`, the server closes the newcomer with 4013), puts the secret back in
+  reserve and waits again with the SAME codes. A guest by the link that leaves before any transport
+  has ended its attempt too — counted, back to the same codes — even in Max privacy with ICE under
+  way, where a plain link reads it as the direct failure; ICE failing with the guest still there
+  stays that failure, with "Retry with relay". At the cap: `destroy` (both names go at once), then
+  the socket closes, and the failure reason is the words creator's `attempts`.
+- **What ends the invite for good, as compromised** (2026-11-29, the owner: the signal of an attack
+  stays what it was before the invite). Two failures have no honest cause and are not counted
+  attempts: a description refused by the one-fingerprint rule (§ Crypto) on EITHER path, words
+  included, and a key-confirmation mismatch on the LINK path (`via: 'token'`) — a link's secret cannot
+  be mistyped (`failInviteForGood`). The attempt is torn down, both names are destroyed before the
+  socket closes, the coordinator closes the room, and the creator sees "This channel may be
+  compromised" (the `mismatch` variant), whose button makes a new invite ("Start over") beside "Back
+  home". What each side sees: the joiner whose description was doctored — its room ended under it
+  (4010 `destroyed`) or its seat freed (4013) — reads the plain "Couldn't connect", never "Lost the
+  connection to the server"; a joiner that refused the creator's doctored description is a plain link
+  or words session and sees "compromised" itself, while the creator counts a guest that left. Inside
+  a "Retry with relay" nothing changes: a refusal there was already `mismatch` on both sides.
 - **Old server.** A server from before invites answers the unknown `codeType` with a 4-digit room.
   `welcome.room` that is not a word of the list is refused at once and the socket closed
   (`INVITE_UNSUPPORTED_REASON`).
@@ -1355,19 +1372,26 @@ UI. Code: `SessionController.createInviteSession` and the invite section after t
   `expired` → the block reads "These codes expired" with "New codes" (`newCodes`) — they share one
   deadline, so half a block would only be about to die; both down → "Lost the connection to the
   server" with "Try again" (`retryServer`); one part lost while the other is up → the other stays
-  usable and the lost one says so in its own place, with "Try again" for it alone. Back is
-  `cancelInvite`. The network check's verdict for the codes (`invite.nat`) is a short line under the
-  title with an info button; the full text opens in an inverted popover (`components/NatNotice.tsx`,
-  the kit's `useFocusTrap`). The time left is never shown.
+  usable and the lost one says so in its own place ("No connection" beside the phone's QR), with "Try
+  again" for it alone. Back is `cancelInvite`, which empties the block whatever state it was in; an
+  entry while the codes are expired or lost empties it too, so neither screen comes back after. The
+  network check's verdict for the codes (`invite.nat`) is a short line under the title with an info
+  button; the full text opens in an inverted popover (`components/NatNotice.tsx`, the kit's
+  `useFocusTrap`), which closes when the screen is held. The QR's quiet zone is the white tile around
+  it (`qr.ts` draws no margin). The time left is never shown. A failure screen offers new codes ("New
+  words", "Start over" after a compromised end) only when the session came from this page's codes
+  (`invite.ownSession`); a joiner of somebody else's codes goes home.
 - **Tests.** `SessionController.invite.test.ts` (each name on its own path and secret, the refused and
   counted `via`, both closed checks, one counter with a kick after each failure, destroy before close
   at the cap, the old server, a lie about `via` either way, the schema, a mismatch whose channel
-  closes inside the teardown counted once) and
+  closes inside the teardown counted once, what ends the invite as compromised and what stays an
+  attempt) and
   `invite/InviteCoordinator.test.ts` (the winner and the quiet loser with no `connection/reset`, the
   paused room answering `busy`, no socket left at `connected`, a terminal failure, back to the same
   codes or on to the lobby, the room promoted, the TTL, `lost`, 4012, entries and a link while waiting,
   the mode to every controller, one network check per generation, the page's work once, `pagehide`,
-  "New words" opening a new invite), over the hub in `src/core/testing/fakeTransport.ts`. End to end:
+  "New words" opening a new invite, Back emptying expired or lost codes, an entry after expiry, the
+  compromised end), over the hub in `src/core/testing/fakeTransport.ts`. End to end:
   `tests/e2e/invite.spec.ts` (the words and the link as one invite with one counter, the same codes
   after a failed attempt, the room's lobby ending the invite, a 1:1 success ending the room, Back,
   expiry and "New codes", `busy` from the room during an attempt) and `tests/e2e/home.spec.ts`.
@@ -1522,15 +1546,17 @@ UI. Code: `SessionController.createInviteSession` and the invite section after t
   engine without the call gives no second opinion and lock 1 stands alone. A refusal reaches the
   session as `onTampered` → `failPairing` → the method's own teardown with
   `DESCRIPTION_TAMPERED_REASON`, which `FailedScreen` shows as "compromised"; no channel is ever
-  handed over. What an honest browser could trip over: one that lists two different fingerprints
+  handed over. On the creator of an invite the refusal ends the invite instead of counting an attempt
+  (§ Invite — what ends the invite for good). What an honest browser could trip over: one that lists two different fingerprints
   for itself — two hash functions of one certificate, or a second certificate. None of the three
   engines does (each writes one `sha-256` line, repeated per media section at most), and such a
   browser would now fail to pair, visibly. Tests: `fingerprint.test.ts`,
   `PeerConnection.description.test.ts` (the wrapper against a stand-in engine: refused before the
   engine, the second and the racing description, the wrong kind, the engine keeping another value,
   the certificate check), `tests/e2e/fingerprint.spec.ts` (each engine, a second line added to what
-  one tab sends: link in three arrangements and room — refused as compromised with no DataChannel
-  ever open; against the code before the fix the Firefox pair given "the honest line, then
+  one tab sends: the invite's link in three arrangements with the inviter's descriptions doctored,
+  the joiner's doctored by the link and by the words (the inviter's invite ended as compromised, the
+  joiner on "Couldn't connect"), and room — refused as compromised with no DataChannel ever open; against the code before the fix the Firefox pair given "the honest line, then
   another" connected, and in a room both sides were shown the three words).
   The construction is
   **domain-parameterised** (`makeConfirmation`/`verifyConfirmation` take a `ConfirmationDomain`
@@ -2364,8 +2390,9 @@ change travels live in the kit's own notes; its `README.md` is the consumer cont
   Invite, the attempt line, NO copy button (spoken, never pasted); enter = five fields with a listbox
   of up to three prefix matches on touch and inline completion (Enter / Tab) on pointer, the alert
   glyph inside a field whose letters begin no word (`aria-invalid`) and one line under the fields that
-  names them ("Words 2 and 4: no matching word"), NO Connect button — the join starts by itself, once
-  per set, when the fifth field holds a list word. SAS reader: the phrase is
+  names them ("Words 2 and 4: no matching word", announced politely, not on every key), NO Connect
+  button — the join starts by itself, once per set, when ALL five fields hold list words, in whatever
+  order they were filled. SAS reader: the phrase is
   the largest text in the app and the sentence "Only continue once you have HEARD your peer say these
   words back." sits directly above the confirm button (the only gate on this side); picker: three
   phrase cards as buttons with aria-pressed, selected = inversion. Transfer: the only happy-path status
@@ -2380,8 +2407,9 @@ change travels live in the kit's own notes; its `README.md` is the consumer cont
   verification interrupted with "Restart verification", direct failed (± this network named as the
   reason — § Network check) with "Retry with relay" (± "your peer has tapped it"), no path even through
   the relay (with "Try again" while the pairing can continue), the peer did not join the retry (with
-  "Start over"), ± relay hint, this browser can't send files (no WebRTC), generic, words with "New
-  words"). "Retry with relay" — "Try again" on a side already in Reliable — is the one retry there
+  "Start over"), ± relay hint, this browser can't send files (no WebRTC), generic — also when the room's
+  owner ended it under a joiner (4013 / 4010 `destroyed`), which is not the network — and words with
+  "New words" for the side whose words they were). "Retry with relay" — "Try again" on a side already in Reliable — is the one retry there
   is, because it changes what failed: the mode. Tapped first, it waits on `RelayWaitScreen` for the
   peer's tap (§ Max-privacy strict model). A browser without WebRTC
   never reaches the app: App.tsx shows the same "This browser can't send files" page instead
