@@ -1,0 +1,46 @@
+{
+  ".hs-qr": {
+    "borderRadius": "6px",
+    "padding": "10px",
+    "borderTopWidth": "1px",
+    "borderLeftWidth": "1px",
+    "fontSize": "16px",
+    "lineHeight": "24.8px",
+    "letterSpacing": "normal",
+    "minHeight": "auto",
+    "fontFamily": "\"Archivo Variable\", Archivo, \"Onest Variable\", \"Archivo Fallback\", \"Helvetica Neue\", Helvetica, Arial, sans-serif"
+  },
+  ".hs-words__word": {
+    "borderRadius": "0px",
+    "padding": "0px",
+    "borderTopWidth": "0px",
+    "borderLeftWidth": "0px",
+    "fontSize": "19.2px",
+    "lineHeight": "22.08px",
+    "letterSpacing": "-0.384px",
+    "minHeight": "auto",
+    "fontFamily": "\"IBM Plex Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+  },
+  ".hs-room__code": {
+    "borderRadius": "0px",
+    "padding": "0px",
+    "borderTopWidth": "0px",
+    "borderLeftWidth": "0px",
+    "fontSize": "38.4px",
+    "lineHeight": "38.4px",
+    "letterSpacing": "-1.92px",
+    "minHeight": "auto",
+    "fontFamily": "\"IBM Plex Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+  },
+  ".hs-info__btn": {
+    "borderRadius": "0px",
+    "padding": "0px",
+    "borderTopWidth": "0px",
+    "borderLeftWidth": "0px",
+    "fontSize": "12.48px",
+    "lineHeight": "20px",
+    "letterSpacing": "normal",
+    "minHeight": "auto",
+    "fontFamily": "\"Archivo Variable\", Archivo, \"Onest Variable\", \"Archivo Fallback\", \"Helvetica Neue\", Helvetica, Arial, sans-serif"
+  }
+}
