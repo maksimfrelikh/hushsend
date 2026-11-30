@@ -173,8 +173,8 @@ be verified without a reference hash.
 the designed screen set (English only for now; the RU table is kept, the switch hidden) are built.
 **Live (checked 2026-11-30): `main`** — the home with a screen per method; the new home (one invite
 with the room beside it, the desktop home — § Invite — one link and one set of words for one
-receiver) is on branch `home-v2` and NOT deployed yet (§ Decisions, the new home). **557 vitest tests** (2026-11-29, with the invite core and its review fixes —
-§ Invite — one link and one set of words for one receiver; the client; the signaling
+receiver) is on branch `home-v2` and NOT deployed yet (§ Decisions, the new home). **587 vitest tests** (2026-11-30, re-run on `home-v2` with the desktop home and its review
+fixes — § Invite — one link and one set of words for one receiver; the client; the signaling
 server's own run in its repository) and a
 Playwright e2e suite — **123 cases per engine: 121 run on chromium, 117 on firefox, 117 on webkit**
 (2026-11-30; the silent-peer case needs CDP and the two straight-into-Downloads cases apply only where
