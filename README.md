@@ -2933,11 +2933,12 @@ recorded in [docs/test-runs/](docs/test-runs/README.md).
 #### No diagnostics in production
 
 **The production build has no in-app diagnostics.** `Diagnostics` is `import.meta.env.DEV`-gated and
-so is every DEV knob — 17 query params (`?forceBlob=1`, `?forceIceFail=1`, `?forcePathMismatch=1`,
-`?forceRelayPath=1`, `?forgeReconnectKey=1`, `?gateDelayMs=N`, `?maxAttempts=N`, `?natCheck=…`,
-`?noStream=1`, `?preSasTimeoutMs=N`, `?reconnectTimeoutMs=N`, `?reconnectWaitMs=N`,
-`?relayRetryWaitMs=N`, `?sasTimeoutMs=N`, `?signalingUrl=…`, `?stallReconnect=1`, `?stallSasNonce=1`)
-and 17 `__HUSHSEND_*__` globals — the twins of all but `signalingUrl` and `natCheck`, plus
+so is every DEV knob — 19 query params (`?forceBlob=1`, `?forceIceFail=1`, `?forcePathMismatch=1`,
+`?forceRelayPath=1`, `?forgeReconnectKey=1`, `?gateDelayMs=N`, `?inviteTtlMs=N`, `?maxAttempts=N`,
+`?natCheck=…`, `?noStream=1`, `?pointer=coarse|fine`, `?preSasTimeoutMs=N`, `?reconnectTimeoutMs=N`,
+`?reconnectWaitMs=N`, `?relayRetryWaitMs=N`, `?sasTimeoutMs=N`, `?signalingUrl=…`,
+`?stallReconnect=1`, `?stallSasNonce=1`; `inviteTtlMs` and `pointer` since `home-v2`) and 18
+`__HUSHSEND_*__` globals — the twins of all but `signalingUrl`, `natCheck` and `pointer`, plus
 `__HUSHSEND_MAX_BYTES__` and `__HUSHSEND_SCREEN_HOLD_MS__`. **Verify this rather than assume it**
 — the 2026-09-12 audit found three of them (`maxAttempts`, `forceBlob`, `__HUSHSEND_MAX_BYTES__`)
 shipping live in the deployed bundle because they lacked the gate their siblings had, and this very
@@ -2965,7 +2966,7 @@ and production reads the URL in exactly two places: `SignalingClient.connect`, b
 query (`app` / `room` / `codeType`), and the link-join scrub that rewrites the address to
 `pathname + search` to strip the secret fragment. A third occurrence is a knob that shipped.
 
-Last run 2026-10-13 against the bundle fetched over HTTPS from the live host (`index-DMFBuANo.js` + the lazy `ponyfill-DUnUwklG.js`, `afaabd4`): no globals, and 1 + 1, both in the entry chunk. (The ponyfill chunk does contain the string `fastly.jsdelivr.net` — its default `locateFile`, overridden at runtime; B3 is where it must never be requested.) **Re-run it after any deploy** — do not trust this line. Every build renames the bundle, so naming a hash here only guarantees the note goes stale; what the host is serving right now is
+Last run 2026-10-13 against the bundle fetched over HTTPS from the live host (`index-DMFBuANo.js` + the lazy `ponyfill-DUnUwklG.js`, `afaabd4`): no globals, and 1 + 1, both in the entry chunk. (The ponyfill chunk does contain the string `fastly.jsdelivr.net` — its default `locateFile`, overridden at runtime; B3 is where it must never be requested.) On a local production build of `home-v2` (2026-11-30, `build-env.sh` values, entry `index-D1c15aZw.js`, not deployed): no globals, 1 + 1 — the two knobs the branch adds are gated. **Re-run it after any deploy** — do not trust this line. Every build renames the bundle, so naming a hash here only guarantees the note goes stale; what the host is serving right now is
 `grep -o 'index-[^"]*\.js' /var/www/hushsend/dist/index.html`. So:
 
 - **Failure injection is NOT available on prod** — those paths are covered by e2e. This pass observes
