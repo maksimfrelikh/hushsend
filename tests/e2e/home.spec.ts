@@ -100,13 +100,10 @@ test('the scanner asks for the camera only when it opens; without one it says so
 }) => {
   await page.addInitScript(() => {
     (window as unknown as { __gum: number }).__gum = 0;
-    const md = navigator.mediaDevices;
-    if (md) {
-      md.getUserMedia = async () => {
-        (window as unknown as { __gum: number }).__gum += 1;
-        throw new DOMException('denied', 'NotAllowedError');
-      };
-    }
+    MediaDevices.prototype.getUserMedia = async () => {
+      (window as unknown as { __gum: number }).__gum += 1;
+      throw new DOMException('denied', 'NotAllowedError');
+    };
   });
   await page.goto('/');
   await page.waitForTimeout(300);
@@ -203,25 +200,19 @@ test('the scanner lets the camera go while the tab is hidden and takes it again 
     w.__stopped = 0;
     w.__hidden = false;
     Object.defineProperty(document, 'visibilityState', { get: () => (w.__hidden ? 'hidden' : 'visible') });
-    const md = navigator.mediaDevices;
-    if (md) {
-      md.getUserMedia = async () => {
-        w.__gum += 1;
-        const canvas = document.createElement('canvas');
-        canvas.width = 64;
-        canvas.height = 64;
-        canvas.getContext('2d')!.fillRect(0, 0, 64, 64);
-        const stream = canvas.captureStream(5);
-        for (const track of stream.getTracks()) {
-          const stop = track.stop.bind(track);
-          track.stop = () => {
-            w.__stopped += 1;
-            stop();
-          };
-        }
-        return stream;
-      };
-    }
+    MediaDevices.prototype.getUserMedia = async () => {
+      w.__gum += 1;
+      const canvas = document.createElement('canvas');
+      canvas.width = 64;
+      canvas.height = 64;
+      canvas.getContext('2d')!.fillRect(0, 0, 64, 64);
+      return canvas.captureStream(5);
+    };
+    const stop = MediaStreamTrack.prototype.stop;
+    MediaStreamTrack.prototype.stop = function (this: MediaStreamTrack) {
+      w.__stopped += 1;
+      stop.call(this);
+    };
   });
   await page.goto('/');
   await page.getByTestId('scan-qr-btn').click();

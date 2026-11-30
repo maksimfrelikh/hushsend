@@ -156,10 +156,20 @@ export function fragmentOf(link: string): string {
  * the link (the engine must grant `clipboard-read` — Chromium, with the permission granted here),
  * `type` types it and taps Join.
  */
+export async function setClipboard(page: Page, text: string): Promise<void> {
+  if (page.context().browser()?.browserType().name() === 'chromium') {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.evaluate((t) => navigator.clipboard.writeText(t), text);
+    return;
+  }
+  await page.evaluate((t) => {
+    Clipboard.prototype.readText = async () => t;
+  }, text);
+}
+
 export async function joinByLinkField(page: Page, link: string, how: 'paste' | 'type' = 'type'): Promise<void> {
   if (how === 'paste') {
-    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-    await page.evaluate((text) => navigator.clipboard.writeText(text), link);
+    await setClipboard(page, link);
     await page.getByTestId('link-paste-btn').click();
     return;
   }

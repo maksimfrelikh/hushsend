@@ -2,7 +2,7 @@ import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { codesView, createLink, fragmentOf, joinByLinkField } from './helpers';
+import { codesView, createLink, fragmentOf, joinByLinkField, setClipboard } from './helpers';
 
 /**
  * Step-5b "link" / "qr" methods, end to end through two Chromium tabs:
@@ -141,7 +141,6 @@ test('link field · an invalid link is answered under the field, Paste becomes C
   context,
 }) => {
   const page = await openJoiner(context);
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await expect(page.getByTestId('link-error')).toHaveText('');
   const before = await page.getByTestId('enter-words-btn').evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
 
@@ -168,7 +167,7 @@ test('link field · an invalid link is answered under the field, Paste becomes C
   await page.getByTestId('link-clear-btn').click();
 
   // Pasted: the same answer, and the text stays in the field as the person's own.
-  await page.evaluate(() => navigator.clipboard.writeText('not a link at all'));
+  await setClipboard(page, 'not a link at all');
   await page.getByTestId('link-paste-btn').click();
   await expect(page.getByTestId('link-error')).toHaveText('That isn’t a valid hushsend link.');
   await expect(page.getByTestId('link-input')).toHaveValue('not a link at all');
