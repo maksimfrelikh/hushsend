@@ -129,7 +129,7 @@ export function TransferScreen(): ReactElement {
 
       {idle ? <Picker /> : <TransferPanel transfer={transfer} onNewTransfer={newTransfer} />}
 
-      <TextLink testId="reset-btn" onClick={() => session.dispose()}>
+      <TextLink testId="close-channel-btn" onClick={() => session.dispose()}>
         {t('closeChannel')}
       </TextLink>
     </Screen>

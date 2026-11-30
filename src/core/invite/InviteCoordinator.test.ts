@@ -838,9 +838,12 @@ describe('whether the last session connected (the desktop home makes codes by it
 });
 
 describe('why the codes are lost: the server out of reach, or a refusal', () => {
-  it('lostCause: an application close is a refusal; no open, 1006 and the rest are the network', () => {
+  it('lostCause: an application close, 1011 and 1013 are a refusal; no open, 1006 and the rest are the network', () => {
     expect(lostCause('closed', 4011)).toBe('server');
     expect(lostCause('closed', 4005)).toBe('server');
+    expect(lostCause('closed', 1011)).toBe('server');
+    expect(lostCause('closed', 1013)).toBe('server');
+    expect(lostCause('closed', 1000)).toBe('network');
     expect(lostCause('signaling connection failed', null)).toBe('network');
     expect(lostCause('closed', 1006)).toBe('network');
     expect(lostCause(INVITE_UNSUPPORTED_REASON, null)).toBe('server');

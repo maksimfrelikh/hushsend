@@ -272,9 +272,13 @@ export async function enrollViaSas(a: Page, b: Page): Promise<void> {
   });
 }
 
+export async function leaveSession(page: Page): Promise<void> {
+  await page.getByTestId('close-channel-btn').or(page.getByTestId('reset-btn')).click();
+}
+
 export async function resetBoth(a: Page, b: Page): Promise<void> {
-  await a.getByTestId('reset-btn').click();
-  await b.getByTestId('reset-btn').click();
+  await a.getByTestId('close-channel-btn').click();
+  await leaveSession(b);
   await expect(a.getByTestId('status')).toHaveText('idle');
   await expect(b.getByTestId('status')).toHaveText('idle');
 }

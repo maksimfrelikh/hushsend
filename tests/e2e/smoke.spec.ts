@@ -10,6 +10,7 @@ import {
   joinSasRoom,
   confirmSas,
   resolveSasParties,
+  leaveSession,
 } from './helpers';
 
 // Every tab here holds a LIVE WebRTC connection: even after its signaling socket closes on connect
@@ -125,8 +126,8 @@ test('smoke · reconnect: enrolled peers re-auth via the pinned key with NO SAS 
   });
 
   // Back to idle, then reconnect using the stored pins — the home shows the recent device.
-  await a.getByTestId('reset-btn').click();
-  await b.getByTestId('reset-btn').click();
+  await a.getByTestId('close-channel-btn').click();
+  await leaveSession(b);
   await expect(a.getByTestId('status')).toHaveText('idle');
   await expect(b.getByTestId('status')).toHaveText('idle');
 

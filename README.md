@@ -1415,7 +1415,8 @@ Code: `SessionController.createInviteSession` and the invite section after the l
   server's — `serverUnreachable`) the join block and Reconnect are held too (board
   HomeV2OfflineDesktop) until "Try again" reaches it. A create the server REFUSED (`lostBy` =
   `server`: a 4xxx close — its create limit behind a shared address, no free rooms, a taken token
-  twice — or a server from before invites; `lostCause`) shows the same "Try again" box but leaves the
+  twice — a 1011 or 1013, the server's or its proxy's own answer, or a server from before invites;
+  `lostCause`) shows the same "Try again" box but leaves the
   join block and Reconnect live: a join draws on another budget and may well work. "Forget pinned
   devices" (`resetIdentity`) first closes both waits quietly (`destroy` before each close) and makes
   no codes until the keystore is wiped (`invite.identityReset`), so a guest who came through the codes

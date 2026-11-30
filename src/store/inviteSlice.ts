@@ -18,7 +18,8 @@ import type { PeerInfo } from '../types/protocol';
 export type CodesState = 'none' | 'creating' | 'ready' | 'expired' | 'lost';
 /** Why a part is `lost`: `network` — its socket never opened or closed with no code of the server's
  *  (1006 and the like); `server` — the server answered and refused it (a 4xxx close: the create
- *  limit, no free rooms, a taken token twice, a server from before invites). */
+ *  limit, no free rooms, a taken token twice; a 1011 or 1013 from the server or its proxy; a server
+ *  from before invites). */
 export type LostBy = 'network' | 'server';
 
 export interface InviteState {

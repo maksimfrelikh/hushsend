@@ -46,7 +46,7 @@ const creates = (urls: string[]): string[] => urls.filter((u) => new URL(u).sear
 
 /** A closes the channel; B, whose channel it was too, is told so and goes home from there. */
 async function closeBoth(a: Page, b: Page): Promise<void> {
-  await a.getByTestId('reset-btn').click();
+  await a.getByTestId('close-channel-btn').click();
   await expect(a.getByTestId('status')).toHaveText('idle');
   await expect(b.getByTestId('status')).toHaveText('failed', { timeout: 30_000 });
   await b.getByTestId('reset-btn').click();
@@ -92,7 +92,7 @@ test('a link in the address bar at load joins at once, and this page makes no co
     sockets.map(() => 'token'),
   );
   // …and after the session, which connected: no codes by themselves either.
-  await receiver.getByTestId('reset-btn').click();
+  await receiver.getByTestId('close-channel-btn').click();
   await expect(receiver.getByTestId('codes-again')).toBeVisible();
   await receiver.waitForTimeout(1_000);
   expect(creates(sockets)).toEqual([]);
@@ -109,7 +109,7 @@ test('after a session that connected and "Close channel": "New codes", nothing m
   await expect(a.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
   await expect(b.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
 
-  await a.getByTestId('reset-btn').click(); // Close channel
+  await a.getByTestId('close-channel-btn').click();
   await expect(a.getByTestId('status')).toHaveText('idle');
   await expect(a.getByTestId('codes-again')).toContainText('Get new codes to invite a device.');
   await expect(a.getByTestId('link-url')).toHaveCount(0);

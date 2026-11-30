@@ -24,10 +24,12 @@ import type { PeerInfo } from '../../types/protocol';
  */
 export const INVITE_TTL_MS = 600_000;
 
-/** Why a wait could not be made: the server refused it (an application close, 4000–4999, or a
- *  server from before invites), or it was never reached (no open, 1006, any other close). */
+/** Why a wait could not be made: the server refused it (an application close, 4000–4999; 1011 and
+ *  1013, the server's or its proxy's own answer; or a server from before invites), or it was never
+ *  reached (no open, 1006, any other close). */
 export function lostCause(reason: string, code: number | null): LostBy {
   if (code !== null && code >= 4000 && code < 5000) return 'server';
+  if (code === 1011 || code === 1013) return 'server';
   return reason === INVITE_UNSUPPORTED_REASON ? 'server' : 'network';
 }
 
