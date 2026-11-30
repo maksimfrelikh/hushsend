@@ -2441,9 +2441,9 @@ change travels live in the kit's own notes; its `README.md` is the consumer cont
   leaves out the Cancel of the entry that started — live while everything else is held, it cancels
   the attempt (`cancelAttempt`) back to the home as it was; `inert` is inherited, so it cannot sit in a
   held element. Once the Connecting screen takes over there is no Cancel, as before. Visual scenes that
-  end in a stage wait for the Connecting screen; the held looks are the `sas-picker-held` scene and,
-  until the screenshot gate is rewritten for the new home, the stale `method-held` / `share-held`
-  (DEV knob `__HUSHSEND_SCREEN_HOLD_MS__`).
+  end in a stage wait for the Connecting screen; the held looks are the `sas-picker-held`,
+  `touch-home-held`, `desk-home-held` and `desk-home-engaged` scenes (DEV knob
+  `__HUSHSEND_SCREEN_HOLD_MS__`).
 - **Screen set (the decisions taken with the owner — do not relitigate):** base width 375, breakpoints
   680 (top bar 56 → 64, gutter 20 → 34) and 1440 (gutter 72). No "Waiting for your peer…" copy
   anywhere, waiting is implied — the one line a waiting screen can gain is the network check's
@@ -2531,6 +2531,21 @@ change travels live in the kit's own notes; its `README.md` is the consumer cont
   Invite screen uses `useFocusTrap` (the one dialog in the app).
 - **Gates** before a UI change is done — the e2e, the axe gate (`tests/a11y/`) and the screenshot gate
   (`visual/`): § Before a change is done.
+  The scenes (`visual/scenes.ts`, shared by both gates) come in three groups. The touch home and the
+  Invite screen, in a context with touch (which is what makes the page a phone or a tablet), at 375
+  and 680: `touch-home` (± paired devices, the forget question, Reliable, a code typed, an invalid link
+  with Clear, the word fields with the listbox, one and two word errors, the viewfinder waiting and
+  without a camera, an entry held with its Cancel) and `invite` (± being made, expired, lost, one
+  part lost either way, the attempts line, the network line and its popover). The desktop home at
+  1440, 1024 and folded at 800: `desk-home` (± paired devices, being made, expired, lost to the
+  network and refused by the server, one part lost, "New codes" after a connected session, attempts,
+  the network line and its popover, the word fields with inline completion, the viewfinder, held for
+  a guest, held for an entry) and `connecting-cancel`. Their signaling sockets open and stay silent
+  (`page.routeWebSocket`), so a desktop page's codes stay `creating` and an entry stays held, and each
+  scene sets its codes through the `invite` slice. The screens after the home (lobby, SAS, Connecting,
+  Reconnect wait, Transfer, Failed, key changed) are the same on both devices and keep their 375 / 680
+  / 1440 matrix. A touch scene is captured by growing the viewport to the page, not as a full-page
+  shot: Chromium drops the touch emulation for the length of a full-page capture.
 
 ## Deploy — the frontend and nginx
 

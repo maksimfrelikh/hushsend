@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { pinTheme, settle, type Theme } from './scenes';
+import { LINK, WORDS, dispatch, open, pinTheme, scene, settle, type Theme } from './scenes';
 
 /* ============================================================
    Exact token gate — the companion to screens.spec.ts (modelled
@@ -84,34 +84,182 @@ async function geometry(page: Page, selectors: string[]) {
   );
 }
 
-test('home controls at 375', async ({ page }) => {
-  await pinTheme(page, 'light');
-  await page.goto('/', { waitUntil: 'load' });
-  await settle(page);
-  const g = await geometry(page, [
-    '.hs-topbar',
-    '.theme-toggle',
-    '.hs-h1',
-    '.hs-mode__radio[aria-checked="true"]',
-    '.hs-mode__radio[aria-checked="false"]',
-    '.hs-pill--primary',
-    '.hs-pill:not(.hs-pill--primary)',
-    '.hs-input--code',
-    '.hs-h3',
-    '.hs-fold__summary',
-    '.hs-fold__title',
-  ]);
-  expect(JSON.stringify(g, null, 2)).toMatchSnapshot('geometry-home-w375.json');
+type Box = { x: number; y: number; w: number; h: number; right: number };
+
+async function boxOf(page: Page, selector: string): Promise<Box> {
+  return page
+    .locator(selector)
+    .first()
+    .evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const x = r.left + window.scrollX;
+      const y = r.top + window.scrollY;
+      return { x, y, w: r.width, h: r.height, right: x + r.width };
+    });
+}
+
+async function places(page: Page, selectors: string[]): Promise<Record<string, Box>> {
+  const out: Record<string, Box> = {};
+  for (const sel of selectors) out[sel] = await boxOf(page, sel);
+  return out;
+}
+
+async function joinBlock(page: Page): Promise<void> {
+  const code = await boxOf(page, '.hs-input--code');
+  const link = await boxOf(page, '.hs-linkfield');
+  expect(Math.abs(code.right - link.right)).toBeLessThan(0.5);
+  const slots = page.locator('.hs-slot');
+  await expect(slots).toHaveCount(2);
+  const [a, b] = [await boxOf(page, '.hs-slot >> nth=0'), await boxOf(page, '.hs-slot >> nth=1')];
+  expect(Math.abs(a.w - b.w)).toBeLessThan(0.5);
+  expect(Math.abs(a.right - b.right)).toBeLessThan(0.5);
+  expect((await boxOf(page, '[data-testid="link-error"]')).h).toBe(20);
+}
+
+async function sameOrigin(page: Page): Promise<string> {
+  const origin = await page.evaluate(() => window.location.origin);
+  return LINK.replace('https://hushsend.frelikh.dev', origin);
+}
+
+const BELOW_JOIN = [
+  '[data-testid="enter-words-btn"]',
+  '[data-testid="scan-qr-btn"]',
+  '.hs-fold__summary',
+];
+
+async function messagesStill(page: Page): Promise<void> {
+  const before = await places(page, BELOW_JOIN);
+  await page.getByTestId('link-input').fill('https://hushsend.frelikh.dev/room/4827');
+  await page.getByTestId('link-input').press('Enter');
+  await expect(page.getByTestId('link-error')).not.toBeEmpty();
+  expect(await places(page, BELOW_JOIN)).toEqual(before);
+  expect((await boxOf(page, '[data-testid="link-error"]')).h).toBe(20);
+
+  await page.getByTestId('enter-words-btn').click();
+  const words = ['[data-testid="scan-qr-btn"]', '.hs-fold__summary'];
+  const open = await places(page, words);
+  const line = await boxOf(page, '[data-testid="words-error"]');
+  expect(line.h).toBe(20);
+  await page.getByTestId('word-input-0').fill('zzq');
+  await page.getByTestId('word-input-2').fill('qqx');
+  await expect(page.getByTestId('words-error')).toHaveText(/Words 1 and 3/);
+  expect(await places(page, words)).toEqual(open);
+  expect((await boxOf(page, '[data-testid="words-error"]')).h).toBe(20);
+}
+
+const HOME_SELECTORS = [
+  '.hs-topbar',
+  '.theme-toggle',
+  '.hs-h1',
+  '.hs-mode__radio[aria-checked="true"]',
+  '.hs-mode__radio[aria-checked="false"]',
+  '.hs-input--code',
+  '.hs-linkfield',
+  '.hs-fieldbtn',
+  '.hs-slot .hs-pill',
+  '.hs-pill:not(.hs-pill--primary)',
+  '.hs-msg',
+  '.hs-h3',
+  '.hs-fold__summary',
+  '.hs-fold__title',
+];
+
+test.describe('touch', () => {
+  test.use({ hasTouch: true, viewport: { width: 375, height: 812 } });
+
+  test('home controls at 375 (touch)', async ({ page }) => {
+    await open(page, 'light', scene('touch-home'));
+    const g = await geometry(page, [...HOME_SELECTORS, '.hs-pill--primary']);
+    expect(JSON.stringify(g, null, 2)).toMatchSnapshot('geometry-home-touch-w375.json');
+    await joinBlock(page);
+    await messagesStill(page);
+  });
+
+  test('Invite at 375 and 680 (touch): the QR, and nothing moves when the codes arrive', async ({
+    page,
+  }) => {
+    await open(page, 'light', scene('invite-creating'));
+    const kept = ['.hs-qr', '[data-testid="invite-back-btn"]', '.hs-words'];
+    const reserved = await places(page, kept);
+    await dispatch(
+      page,
+      {
+        type: 'invite/pairReady',
+        payload: {
+          link: await sameOrigin(page),
+          words: WORDS,
+        },
+      },
+      { type: 'invite/roomReady', payload: { code: '4827' } },
+    );
+    await expect(page.getByTestId('qr-svg')).toBeVisible();
+    expect(await places(page, kept)).toEqual(reserved);
+    const back = await boxOf(page, '[data-testid="invite-back-btn"]');
+    await dispatch(page, { type: 'invite/attemptsSet', payload: { count: 3, max: 10 } });
+    await dispatch(page, {
+      type: 'invite/natChecked',
+      payload: { verdict: 'symmetric', ipv6: false },
+    });
+    await expect(page.getByTestId('nat-warning')).toBeVisible();
+    expect(await boxOf(page, '[data-testid="invite-back-btn"]')).toEqual(back);
+    const g = await geometry(page, [
+      '.hs-qr',
+      '.hs-words__word',
+      '.hs-room__code',
+      '.hs-info__btn',
+    ]);
+    expect(JSON.stringify(g, null, 2)).toMatchSnapshot('geometry-invite-touch-w375.json');
+    expect((await boxOf(page, '.hs-qr')).w).toBeLessThanOrEqual(220);
+
+    await page.setViewportSize({ width: 680, height: 900 });
+    await settle(page);
+    expect((await boxOf(page, '.hs-qr')).w).toBeGreaterThan(0);
+    const wide = await geometry(page, ['.hs-qr', '.hs-words__word', '.hs-room__code']);
+    expect(JSON.stringify(wide, null, 2)).toMatchSnapshot('geometry-invite-touch-w680.json');
+  });
 });
 
-test('home controls at 1440', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await pinTheme(page, 'light');
-  await page.goto('/', { waitUntil: 'load' });
-  await settle(page);
-  const g = await geometry(page, ['.hs-topbar', '.hs-main', '.hs-h1', '.hs-pill--primary']);
-  expect(JSON.stringify(g, null, 2)).toMatchSnapshot('geometry-home-w1440.json');
-});
+for (const width of [1440, 1024] as const) {
+  test(`home controls at ${width} (desktop)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page, 'light', scene('desk-home-creating'));
+    const kept = [
+      '.hs-qr',
+      '.hs-words',
+      '.hs-droom',
+      '[data-testid="home-join"]',
+      '[data-testid="home-about"]',
+    ];
+    const reserved = await places(page, kept);
+    await dispatch(
+      page,
+      {
+        type: 'invite/pairReady',
+        payload: {
+          link: await sameOrigin(page),
+          words: WORDS,
+        },
+      },
+      { type: 'invite/roomReady', payload: { code: '4827' } },
+    );
+    await expect(page.getByTestId('qr-svg')).toBeVisible();
+    expect(await places(page, kept)).toEqual(reserved);
+    const g = await geometry(page, [
+      ...HOME_SELECTORS,
+      '.hs-main',
+      '.hs-home__cols',
+      '.hs-qr',
+      '.hs-words__word',
+      '.hs-room__code',
+    ]);
+    const boxes = await places(page, ['.hs-qr', '.hs-home__invite', '[data-testid="home-join"]']);
+    expect(JSON.stringify({ g, boxes }, null, 2)).toMatchSnapshot(
+      `geometry-home-desktop-w${width}.json`,
+    );
+    await joinBlock(page);
+    await messagesStill(page);
+  });
+}
 
 test('theme switch is a cut, not a cross-fade', async ({ page }) => {
   await pinTheme(page, 'light');

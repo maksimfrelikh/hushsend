@@ -12,11 +12,24 @@ import { expect, type Page } from '@playwright/test';
    The e2e suite is where the real protocol is exercised; this is
    only about what each state LOOKS like and whether it is
    accessible.
+
+   Which home a page has is decided once, at load, by its pointer
+   (README § Invite → the desktop home): a context with touch is a
+   phone or a tablet, one without is a computer. The home scenes
+   name their device and run only at that device's widths; the
+   screens after the home are the same on both and keep the widths
+   they always had. The home scenes keep every signaling socket
+   open and silent (`page.routeWebSocket`): the codes a desktop
+   page makes at load stay `creating` and an entry stays held, so
+   each scene sets the rest of its state itself.
    ============================================================ */
 
 type Action = { type: string; payload?: unknown };
 type Hooks = {
-  __hsStore: { dispatch(action: Action): void };
+  __hsStore: {
+    dispatch(action: Action): void;
+    getState(): { invite: { pair: { state: string }; room: { state: string } } };
+  };
   __hsKeystore: {
     putPin(
       pairingId: string,
@@ -30,14 +43,40 @@ export type Theme = 'light' | 'dark';
 
 export const THEMES: Theme[] = ['light', 'dark'];
 
-export const VIEWPORTS = [
+export type Device = 'touch' | 'desktop';
+
+export type Viewport = { name: string; width: number; height: number };
+
+export const VIEWPORTS: Viewport[] = [
   { name: 'w375', width: 375, height: 812 }, // the base phone
   { name: 'w680', width: 680, height: 900 }, // top bar 64, gutter 34
   { name: 'w1440', width: 1440, height: 900 }, // gutter 72, single column max 520
-] as const;
+];
 
-const LINK = 'https://hushsend.frelikh.dev/#k7Qm2vXa9LpR4nTdE0wYc3Hb.Zx1vP0yWq9LmN8tRbK3cD7Aa';
-const WORDS = ['bathrobe', 'gadget', 'spider', 'ladder', 'digit'];
+export const TOUCH_VIEWPORTS: Viewport[] = [VIEWPORTS[0], VIEWPORTS[1]];
+
+export const DESKTOP_VIEWPORTS: Viewport[] = [
+  { name: 'w1440', width: 1440, height: 900 },
+  { name: 'w1024', width: 1024, height: 768 },
+  { name: 'w800', width: 800, height: 900 },
+];
+
+export function viewportsFor(device: Device | undefined): Viewport[] {
+  return device === 'touch'
+    ? TOUCH_VIEWPORTS
+    : device === 'desktop'
+      ? DESKTOP_VIEWPORTS
+      : VIEWPORTS;
+}
+
+export function viewportsOf(scene: Scene): Viewport[] {
+  const all = viewportsFor(scene.device);
+  return scene.matrix === 'full' ? all : [all[0]];
+}
+
+export const LINK = 'https://hushsend.frelikh.dev/#k7Qm2vXa9LpR4nTdE0wYc3.Zx1vP0yWq9LmN8tRbK3cD7';
+export const WORDS = ['bathrobe', 'gadget', 'spider', 'ladder', 'digit'];
+const ROOM = '4827';
 const PHRASE = 'bathrobe gadget spider';
 const FILE = 'photos-2026-09.zip';
 const SIZE = 48 * 1024 * 1024;
@@ -55,6 +94,7 @@ export async function dispatch(page: Page, ...actions: Action[]): Promise<void> 
 const conn = (type: string, payload?: unknown): Action => ({ type: `connection/${type}`, payload });
 const tr = (type: string, payload?: unknown): Action => ({ type: `transfer/${type}`, payload });
 const dev = (type: string, payload?: unknown): Action => ({ type: `dev/${type}`, payload });
+const inv = (type: string, payload?: unknown): Action => ({ type: `invite/${type}`, payload });
 
 /** idle → awaitingPeer for a method. */
 const awaiting = (method: string, room: string, credential: string[] | null): Action[] => [
@@ -86,6 +126,32 @@ const sending: Action[] = [
   tr('progress', { transferredBytes: Math.round(SIZE * 0.26) }),
 ];
 
+const creating: Action[] = [inv('pairCreating'), inv('roomCreating')];
+const pairReady = inv('pairReady', { link: LINK, words: WORDS });
+const roomReady = inv('roomReady', { code: ROOM });
+const ready: Action[] = [...creating, pairReady, roomReady];
+const lost = (by: 'network' | 'server'): Action[] => [
+  inv('pairEnded', 'lost'),
+  inv('roomEnded', 'lost'),
+  inv('lostBy', { part: 'pair', by }),
+  inv('lostBy', { part: 'room', by }),
+];
+const symmetric = inv('natChecked', { verdict: 'symmetric', ipv6: false });
+
+async function codesSettled(page: Page, device: Device): Promise<void> {
+  if (device !== 'desktop') return;
+  await page.waitForFunction(() => {
+    const s = (window as unknown as Hooks).__hsStore.getState().invite;
+    return s.pair.state === 'creating' && s.room.state === 'creating';
+  });
+}
+
+async function codes(page: Page, device: Device, ...actions: Action[]): Promise<void> {
+  await codesSettled(page, device);
+  await dispatch(page, ...actions);
+  if (device === 'touch') await expect(page.getByTestId('invite')).toBeVisible();
+}
+
 /** A held screen (screens/pacing.ts) lasts 400 ms — a race for a screenshot. The DEV-only knob keeps
  *  the hold up for the rest of the scene; set it before the dispatch that starts the hold. */
 async function holdForever(page: Page): Promise<void> {
@@ -112,10 +178,37 @@ async function seedDevices(page: Page): Promise<void> {
   await expect(page.getByTestId('reconnect-btn')).toBeVisible();
 }
 
+async function cameraPending(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    if (navigator.mediaDevices)
+      navigator.mediaDevices.getUserMedia = () => new Promise<MediaStream>(() => {});
+  });
+}
+
+async function words(page: Page, values: string[], accept = true): Promise<void> {
+  await page.getByTestId('enter-words-btn').click();
+  for (let i = 0; i < values.length; i++) {
+    const field = page.getByTestId(`word-input-${i}`);
+    if (!values[i]) continue;
+    await field.fill(values[i]);
+    if (accept && i < values.length - 1) await field.press('Enter');
+  }
+}
+
+async function heldByCode(page: Page): Promise<void> {
+  await page.getByTestId('room-sas-input').fill(ROOM);
+  await holdForever(page);
+  await page.getByTestId('join-room-sas-btn').click();
+  await page.mouse.move(0, 0);
+  await expect(page.getByTestId('code-cancel-btn')).toBeFocused();
+}
+
 export type Scene = {
   name: string;
-  /** every viewport (the core screens), or the base phone only (state variants) */
-  matrix: 'full' | 'phone';
+  /** whose home the scene is; absent for the screens after the home, the same on both */
+  device?: Device;
+  /** every width of its device, or the first only (state variants) */
+  matrix: 'full' | 'base';
   setup: (page: Page) => Promise<void>;
   /** runs BEFORE the page loads (init scripts) */
   init?: (page: Page) => Promise<void>;
@@ -145,13 +238,14 @@ async function seedRandom(page: Page): Promise<void> {
   });
 }
 
-export const SCENES: Scene[] = [
-  { name: 'home-empty', matrix: 'full', setup: async () => {} },
-  { name: 'home-paired', matrix: 'full', setup: seedDevices },
+/* ---------- the home on a phone or a tablet, and its Invite screen ---------- */
+
+const TOUCH: Scene[] = [
+  { name: 'touch-home', matrix: 'full', setup: async () => {} },
+  { name: 'touch-home-paired', matrix: 'full', setup: seedDevices },
   {
-    // "Forget pinned devices" asks in the row before it wipes every pin.
-    name: 'home-forget-confirm',
-    matrix: 'phone',
+    name: 'touch-home-forget-confirm',
+    matrix: 'base',
     setup: async (page) => {
       await seedDevices(page);
       await page.getByTestId('reset-identity-btn').click();
@@ -159,133 +253,277 @@ export const SCENES: Scene[] = [
     },
   },
   {
-    name: 'home-reliable',
-    matrix: 'phone',
+    name: 'touch-home-reliable',
+    matrix: 'base',
     setup: async (page) => {
       await page.getByTestId('privacy-reliable').click();
     },
   },
   {
-    name: 'method',
-    matrix: 'full',
+    name: 'touch-home-code',
+    matrix: 'base',
     setup: async (page) => {
-      await page.getByTestId('invite-btn').click();
+      await page.getByTestId('room-sas-input').fill(ROOM);
+      await page.getByTestId('room-sas-input').blur();
     },
   },
   {
-    name: 'share',
-    matrix: 'full',
-    setup: (page) => dispatch(page, ...awaiting('link', 'k7Qm2vXa9LpR4nTdE0wYc3', [LINK])),
+    name: 'touch-home-link-invalid',
+    matrix: 'base',
+    setup: async (page) => {
+      await page.getByTestId('link-input').fill('https://hushsend.frelikh.dev/room/4827');
+      await page.getByTestId('link-input').press('Enter');
+      await expect(page.getByTestId('link-clear-btn')).toBeVisible();
+    },
   },
   {
-    // The network check found a symmetric NAT (core/natCheck.ts): the warning under the title.
-    name: 'share-nat',
-    matrix: 'phone',
+    name: 'touch-home-words',
+    matrix: 'full',
+    setup: async (page) => {
+      await words(page, ['bathrobe', 'ga']);
+      await expect(page.getByTestId('word-suggest-1')).toBeVisible();
+    },
+  },
+  {
+    name: 'touch-home-words-error',
+    matrix: 'base',
+    setup: async (page) => {
+      await words(page, ['bathrobe', 'gadget', 'spx']);
+      await expect(page.getByTestId('words-error')).toHaveText(/Word 3/);
+    },
+  },
+  {
+    name: 'touch-home-words-errors',
+    matrix: 'base',
+    setup: async (page) => {
+      await words(page, ['bathrobe', 'gxq', 'spider', 'zzq'], false);
+      await expect(page.getByTestId('words-error')).toHaveText(/Words 2 and 4/);
+    },
+  },
+  {
+    name: 'touch-home-scan',
+    matrix: 'base',
+    init: cameraPending,
+    setup: async (page) => {
+      await page.getByTestId('scan-qr-btn').click();
+      await expect(page.getByTestId('scan-viewfinder')).toBeVisible();
+    },
+  },
+  {
+    name: 'touch-home-scan-nocamera',
+    matrix: 'base',
+    setup: async (page) => {
+      await page.getByTestId('scan-qr-btn').click();
+      await expect(page.getByTestId('scan-camera-error')).toBeVisible();
+    },
+  },
+  { name: 'touch-home-held', matrix: 'base', setup: heldByCode },
+  {
+    name: 'invite',
+    matrix: 'full',
+    setup: (page) => codes(page, 'touch', ...ready),
+  },
+  {
+    name: 'invite-creating',
+    matrix: 'full',
+    setup: (page) => codes(page, 'touch', ...creating),
+  },
+  {
+    name: 'invite-expired',
+    matrix: 'base',
     setup: (page) =>
-      dispatch(
+      codes(page, 'touch', ...ready, inv('pairEnded', 'expired'), inv('roomEnded', 'expired')),
+  },
+  {
+    name: 'invite-lost',
+    matrix: 'base',
+    setup: (page) => codes(page, 'touch', ...creating, ...lost('network')),
+  },
+  {
+    name: 'invite-pair-lost',
+    matrix: 'base',
+    setup: (page) =>
+      codes(
         page,
-        ...awaiting('link', 'k7Qm2vXa9LpR4nTdE0wYc3', [LINK]),
-        conn('natChecked', { verdict: 'symmetric', ipv6: false }),
+        'touch',
+        ...creating,
+        inv('pairEnded', 'lost'),
+        inv('lostBy', { part: 'pair', by: 'network' }),
+        roomReady,
       ),
   },
   {
-    // "Create link" tapped: `creating`, the method picker held with its rows quiet.
-    name: 'method-held',
-    matrix: 'phone',
-    setup: async (page) => {
-      await page.getByTestId('invite-btn').click();
-      await holdForever(page);
-      await dispatch(page, conn('createStarted', { method: 'link' }));
-      await expect(page.locator('section.hs-screen[inert]')).toBeAttached();
-    },
-  },
-  {
-    // The other device opened the link: `pairing`, the Share screen held with its controls quiet.
-    name: 'share-held',
-    matrix: 'phone',
-    setup: async (page) => {
-      await dispatch(page, ...awaiting('link', 'k7Qm2vXa9LpR4nTdE0wYc3', [LINK]));
-      await expect(page.getByTestId('qr-svg')).toBeVisible();
-      await holdForever(page);
-      await dispatch(page, conn('pairingStarted', { peerId: 'brave-otter' }));
-      await expect(page.locator('section.hs-screen[inert]')).toBeAttached();
-    },
-  },
-  {
-    name: 'scan',
-    matrix: 'full',
-    setup: async (page) => {
-      await page.getByTestId('scan-qr-btn').click();
-      // headless: no camera → the paste fallback is the state that renders
-      await expect(page.getByTestId('scan-camera-error')).toBeVisible();
-    },
-  },
-  {
-    name: 'scan-invalid',
-    matrix: 'phone',
-    setup: async (page) => {
-      await page.getByTestId('scan-qr-btn').click();
-      await expect(page.getByTestId('scan-camera-error')).toBeVisible();
-      await page.getByTestId('scan-paste-input').fill('https://hushsend.frelikh.dev/room/4827');
-      await page.getByTestId('scan-paste-btn').click();
-      await expect(page.getByTestId('scan-invalid')).toBeVisible();
-    },
-  },
-  {
-    name: 'words-read',
-    matrix: 'full',
-    setup: (page) => dispatch(page, ...awaiting('words', 'bathrobe', WORDS)),
-  },
-  {
-    name: 'words-read-attempts',
-    matrix: 'phone',
+    name: 'invite-room-lost',
+    matrix: 'base',
     setup: (page) =>
-      dispatch(
+      codes(
         page,
+        'touch',
+        ...creating,
+        pairReady,
+        inv('roomEnded', 'lost'),
+        inv('lostBy', { part: 'room', by: 'network' }),
+      ),
+  },
+  {
+    name: 'invite-attempts',
+    matrix: 'base',
+    setup: (page) => codes(page, 'touch', ...ready, inv('attemptsSet', { count: 3, max: 10 })),
+  },
+  {
+    name: 'invite-nat',
+    matrix: 'full',
+    setup: (page) => codes(page, 'touch', ...ready, symmetric),
+  },
+  {
+    name: 'invite-nat-open',
+    matrix: 'full',
+    setup: async (page) => {
+      await codes(page, 'touch', ...ready, symmetric);
+      await page.getByTestId('nat-info-btn').click();
+      await expect(page.getByTestId('nat-popover')).toBeVisible();
+    },
+  },
+].map((s) => ({ ...s, device: 'touch' as const }));
+
+/* ---------- the home on a computer ---------- */
+
+const DESKTOP: Scene[] = [
+  { name: 'desk-home', matrix: 'full', setup: (page) => codes(page, 'desktop', ...ready) },
+  {
+    name: 'desk-home-paired',
+    matrix: 'full',
+    setup: async (page) => {
+      await seedDevices(page);
+      await codes(page, 'desktop', ...ready);
+    },
+  },
+  { name: 'desk-home-creating', matrix: 'full', setup: (page) => codes(page, 'desktop') },
+  {
+    name: 'desk-home-expired',
+    matrix: 'base',
+    setup: (page) =>
+      codes(page, 'desktop', ...ready, inv('pairEnded', 'expired'), inv('roomEnded', 'expired')),
+  },
+  {
+    name: 'desk-home-lost',
+    matrix: 'full',
+    setup: async (page) => {
+      await seedDevices(page);
+      await codes(page, 'desktop', ...lost('network'));
+    },
+  },
+  {
+    name: 'desk-home-refused',
+    matrix: 'base',
+    setup: (page) => codes(page, 'desktop', ...lost('server')),
+  },
+  {
+    name: 'desk-home-pair-lost',
+    matrix: 'base',
+    setup: (page) =>
+      codes(
+        page,
+        'desktop',
+        inv('pairEnded', 'lost'),
+        inv('lostBy', { part: 'pair', by: 'network' }),
+        roomReady,
+      ),
+  },
+  {
+    name: 'desk-home-again',
+    matrix: 'base',
+    setup: (page) =>
+      codes(
+        page,
+        'desktop',
+        inv('wasConnected', true),
+        inv('pairEnded', 'none'),
+        inv('roomEnded', 'none'),
+      ),
+  },
+  {
+    name: 'desk-home-attempts',
+    matrix: 'base',
+    setup: (page) => codes(page, 'desktop', ...ready, inv('attemptsSet', { count: 3, max: 10 })),
+  },
+  {
+    name: 'desk-home-nat',
+    matrix: 'base',
+    setup: (page) => codes(page, 'desktop', ...ready, symmetric),
+  },
+  {
+    name: 'desk-home-nat-open',
+    matrix: 'full',
+    setup: async (page) => {
+      await codes(page, 'desktop', ...ready, symmetric);
+      await page.getByTestId('nat-info-btn').click();
+      await expect(page.getByTestId('nat-popover')).toBeVisible();
+    },
+  },
+  {
+    name: 'desk-home-words',
+    matrix: 'full',
+    setup: async (page) => {
+      await codes(page, 'desktop', ...ready);
+      await words(page, ['bathrobe', 'gadget', 'spi']);
+    },
+  },
+  {
+    name: 'desk-home-scan',
+    matrix: 'base',
+    init: cameraPending,
+    setup: async (page) => {
+      await codes(page, 'desktop', ...ready);
+      await page.getByTestId('scan-qr-btn').click();
+      await expect(page.getByTestId('scan-viewfinder')).toBeVisible();
+    },
+  },
+  {
+    name: 'desk-home-engaged',
+    matrix: 'base',
+    setup: async (page) => {
+      await codes(page, 'desktop', ...ready);
+      await holdForever(page);
+      await dispatch(
+        page,
+        inv('engaged', true),
         ...awaiting('words', 'bathrobe', WORDS),
-        dev('setPairingAttempts', { attempts: 3, max: 10 }),
-      ),
-  },
-  {
-    name: 'words-enter',
-    matrix: 'full',
-    setup: async (page) => {
-      await page.getByTestId('enter-words-btn').click();
-      await page.getByTestId('word-input-0').fill('bathrobe');
-      await page.getByTestId('word-input-0').press('Enter');
-      await page.getByTestId('word-input-1').fill('gadget');
-      await page.getByTestId('word-input-1').press('Enter');
-      await page.getByTestId('word-input-2').fill('spi'); // inline completion → "der"
+        conn('pairingStarted', { peerId: 'brave-otter' }),
+      );
+      await expect(page.locator('.hs-held[inert]').first()).toBeAttached();
     },
   },
   {
-    name: 'words-enter-nomatch',
-    matrix: 'phone',
+    name: 'desk-home-held',
+    matrix: 'base',
     setup: async (page) => {
-      await page.getByTestId('enter-words-btn').click();
-      await page.getByTestId('word-input-0').fill('bathrobe');
-      await page.getByTestId('word-input-0').press('Enter');
-      await page.getByTestId('word-input-1').fill('gadget');
-      await page.getByTestId('word-input-1').press('Enter');
-      await page.getByTestId('word-input-2').fill('spx');
+      await codes(page, 'desktop', ...ready);
+      await heldByCode(page);
     },
   },
   {
-    name: 'words-enter-full',
-    matrix: 'phone',
+    name: 'connecting-cancel',
+    matrix: 'base',
     setup: async (page) => {
-      await page.getByTestId('enter-words-btn').click();
-      for (let i = 0; i < WORDS.length; i++) {
-        await page.getByTestId(`word-input-${i}`).fill(WORDS[i]);
-        await page.getByTestId(`word-input-${i}`).press('Enter');
-      }
-      await page.getByTestId('words-join-btn').focus();
-      await page.getByTestId('words-join-btn').blur();
+      await codes(page, 'desktop', ...ready);
+      await dispatch(
+        page,
+        inv('engaged', true),
+        ...awaiting('words', 'bathrobe', WORDS),
+        conn('pairingStarted', { peerId: 'brave-otter' }),
+      );
+      await expect(page.getByTestId('connecting-cancel-btn')).toBeVisible();
     },
   },
+].map((s) => ({ ...s, device: 'desktop' as const }));
+
+/* ---------- the screens after the home: the same on a phone and on a computer ---------- */
+
+const SESSION: Scene[] = [
   {
     name: 'lobby-empty',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) => dispatch(page, ...awaiting('room', '4827', null)),
   },
   {
@@ -303,7 +541,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: 'lobby-busy',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) =>
       dispatch(
         page,
@@ -318,7 +556,7 @@ export const SCENES: Scene[] = [
   {
     // The Connecting screen appears only once a stage outlasts the hold (screens/pacing.ts).
     name: 'connecting',
-    matrix: 'phone',
+    matrix: 'base',
     setup: async (page) => {
       await dispatch(
         page,
@@ -331,7 +569,7 @@ export const SCENES: Scene[] = [
   {
     // The joiner's only screen before a direct failure: the same warning, with the IPv6 sentence.
     name: 'connecting-nat',
-    matrix: 'phone',
+    matrix: 'base',
     setup: async (page) => {
       await dispatch(
         page,
@@ -344,14 +582,14 @@ export const SCENES: Scene[] = [
   },
   {
     name: 'reconnect-wait',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) => dispatch(page, ...awaiting('reconnect', 'tok', null)),
   },
   { name: 'sas-reader', matrix: 'full', setup: (page) => dispatch(page, ...roomSas('reader')) },
   {
     // The reader confirmed before the picker answered: "Verifying…" with the Stop pill (A4b).
     name: 'sas-reader-waiting',
-    matrix: 'phone',
+    matrix: 'base',
     setup: async (page) => {
       await dispatch(page, ...roomSas('reader'), conn('confirmStarted'));
       await expect(page.getByTestId('sas-waiting-abort')).toBeVisible();
@@ -361,7 +599,7 @@ export const SCENES: Scene[] = [
     // The picker picked and confirmed; the FSM is `confirming`, the screen held: the chosen card
     // keeps its inversion, every control goes quiet.
     name: 'sas-picker-held',
-    matrix: 'phone',
+    matrix: 'base',
     init: seedRandom,
     setup: async (page) => {
       await dispatch(page, ...roomSas('picker'));
@@ -379,7 +617,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: 'sas-restart',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) =>
       dispatch(
         page,
@@ -391,7 +629,7 @@ export const SCENES: Scene[] = [
   { name: 'transfer-idle', matrix: 'full', setup: (page) => dispatch(page, ...connected) },
   {
     name: 'transfer-selected',
-    matrix: 'phone',
+    matrix: 'base',
     setup: async (page) => {
       await dispatch(page, ...connected);
       await page.getByTestId('file-input').setInputFiles([
@@ -405,12 +643,12 @@ export const SCENES: Scene[] = [
     // Every declared byte sent, the padding tail / confirmation still running: "Finishing" + the line
     // that says why the full bar is not the end (2026-10-03).
     name: 'transfer-finishing',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) => dispatch(page, ...sending, tr('progress', { transferredBytes: SIZE })),
   },
   {
     name: 'transfer-incoming',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) =>
       dispatch(
         page,
@@ -420,14 +658,14 @@ export const SCENES: Scene[] = [
   },
   {
     name: 'transfer-done',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) => dispatch(page, ...sending, tr('completed')),
   },
   {
     // A receive finished on an iPhone: Safari asks before it saves, so the row says to answer it
     // (ui/platform.ts downloadPromptFor). The UA is the only thing that makes this an iPhone here.
     name: 'transfer-received-ios',
-    matrix: 'phone',
+    matrix: 'base',
     init: (page) =>
       page.addInitScript(() => {
         Object.defineProperty(navigator, 'userAgent', {
@@ -447,7 +685,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: 'transfer-declined',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) =>
       dispatch(
         page,
@@ -458,32 +696,32 @@ export const SCENES: Scene[] = [
   },
   {
     name: 'transfer-cancelled',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) => dispatch(page, ...sending, tr('cancelled')),
   },
   {
     name: 'transfer-error',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) => dispatch(page, ...sending, tr('failed', { reason: 'channel closed' })),
   },
   {
     name: 'transfer-interrupted',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) => dispatch(page, ...sending, conn('interrupted', true)),
   },
   {
     name: 'transfer-path-relayed',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) => dispatch(page, ...connected, conn('pathSettled', { verdict: 'relayed' })),
   },
   {
     name: 'transfer-path-unknown',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) => dispatch(page, ...connected, conn('pathSettled', { verdict: 'unknown' })),
   },
   {
     name: 'transfer-path-mismatch',
-    matrix: 'phone',
+    matrix: 'base',
     setup: async (page) => {
       await dispatch(page, ...connected, conn('pathSettled', { verdict: 'mismatch' }));
       await page.getByTestId('path-state').click(); // hint expanded
@@ -491,7 +729,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: 'transfer-path-disagree',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) =>
       dispatch(
         page,
@@ -508,7 +746,7 @@ export const SCENES: Scene[] = [
   {
     // The same failure when the network check had named this side's NAT as the reason.
     name: 'failed-direct-nat',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) =>
       dispatch(
         page,
@@ -520,20 +758,24 @@ export const SCENES: Scene[] = [
   {
     // Reliable with a relay in hand and still no path: the Reliable side of a mixed pair.
     name: 'failed-no-relay-path',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) => dispatch(page, ...failed('link', 'no path worked, even through the relay')),
   },
   {
     // "Retry with relay" offered: the pairing can continue once both users tap.
     name: 'failed-direct-retry',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) =>
-      dispatch(page, ...failed('link', "couldn't connect directly (Max privacy)"), conn('relayRetryOffered')),
+      dispatch(
+        page,
+        ...failed('link', "couldn't connect directly (Max privacy)"),
+        conn('relayRetryOffered'),
+      ),
   },
   {
     // …and the peer has tapped already.
     name: 'failed-direct-peer-asks',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) =>
       dispatch(
         page,
@@ -545,14 +787,18 @@ export const SCENES: Scene[] = [
   {
     // The Reliable side of a mixed pair while the pairing can continue: "Try again".
     name: 'failed-no-relay-path-retry',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) =>
-      dispatch(page, ...failed('link', 'no path worked, even through the relay'), conn('relayRetryOffered')),
+      dispatch(
+        page,
+        ...failed('link', 'no path worked, even through the relay'),
+        conn('relayRetryOffered'),
+      ),
   },
   {
     // The retry itself found no path: both sides allowed the relay, so the copy names the network.
     name: 'failed-no-relay-path-after-retry',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) =>
       dispatch(
         page,
@@ -564,7 +810,7 @@ export const SCENES: Scene[] = [
   {
     // This side tapped "Retry with relay" first and waits for the peer's tap.
     name: 'relay-wait',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) =>
       dispatch(
         page,
@@ -576,7 +822,7 @@ export const SCENES: Scene[] = [
   {
     // …and the peer never came: "Start over" is the fallback.
     name: 'failed-retry-no-show',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) =>
       dispatch(
         page,
@@ -589,7 +835,7 @@ export const SCENES: Scene[] = [
     // Reliable whose relay never came: its ICE failure is a plain close (filterRelay is off, so it is
     // never the Max-privacy "connect directly" reason), and the relay hint is the one explanation.
     name: 'failed-relay',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) =>
       dispatch(
         page,
@@ -598,7 +844,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: 'failed-compromised',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) =>
       dispatch(
         page,
@@ -607,36 +853,36 @@ export const SCENES: Scene[] = [
   },
   {
     name: 'failed-room',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) => dispatch(page, ...failed('room', 'room not found (4009)')),
   },
   {
     // The picker whose READER stopped first: the peer's reject, not a phrase this side confirmed.
     name: 'failed-sas-peer',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) => dispatch(page, ...failed('room', 'peer reported a SAS mismatch')),
   },
   {
     // Our own words ran out while we waited (WAIT_EXPIRED_REASON), not the joiner's "not found".
     name: 'failed-words-expired',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) => dispatch(page, ...failed('words', 'nobody joined before the code expired')),
   },
   {
     name: 'failed-link-expired',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) => dispatch(page, ...failed('link', 'nobody joined before the code expired')),
   },
   {
     // The token room expired DURING a link pairing: no digits to check (until 2026-10-11 it said so).
     name: 'failed-link-gone',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) => dispatch(page, ...failed('link', 'signaling closed (code 4010: expired)')),
   },
   {
     // A browser with WebRTC switched off gets this page instead of the app (core/webrtc/available.ts).
     name: 'no-webrtc',
-    matrix: 'phone',
+    matrix: 'base',
     init: (page) =>
       page.addInitScript(() => {
         delete (window as { RTCPeerConnection?: unknown }).RTCPeerConnection;
@@ -645,7 +891,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: 'failed-noshow',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) =>
       dispatch(
         page,
@@ -670,29 +916,29 @@ export const SCENES: Scene[] = [
   {
     // ...and right after a delivery: the same screen, but the file made it.
     name: 'failed-lost-delivered',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) => dispatch(page, ...sending, tr('completed'), conn('failed', { reason: LOST })),
   },
   {
     // ...and before any file: title, signal, exit.
     name: 'failed-lost-idle',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) => dispatch(page, ...connected, conn('failed', { reason: LOST })),
   },
   {
     name: 'failed-generic',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) => dispatch(page, ...failed('room', 'SAS confirmation timed out')),
   },
   {
     // A signaling drop that is not a room answer (the network or the server went away mid-pairing).
     name: 'failed-server',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) => dispatch(page, ...failed('link', 'signaling closed (code 1006)')),
   },
   {
     name: 'failed-words',
-    matrix: 'phone',
+    matrix: 'base',
     setup: (page) =>
       dispatch(page, ...failed('words', 'too many failed attempts — the words were invalidated')),
   },
@@ -711,13 +957,17 @@ export const SCENES: Scene[] = [
   },
 ];
 
+export const SCENES: Scene[] = [...TOUCH, ...DESKTOP, ...SESSION];
+
+export const scene = (name: string): Scene => {
+  const s = SCENES.find((x) => x.name === name);
+  if (!s) throw new Error(`no scene ${name}`);
+  return s;
+};
+
 /** The three boards the owner checks at 200 % text zoom: every rem-based size doubles, the three
  *  display caps (room code, code words, phrase) hold. */
-export const ZOOM_SCENES: Scene[] = [
-  SCENES.find((s) => s.name === 'words-read')!,
-  SCENES.find((s) => s.name === 'lobby')!,
-  SCENES.find((s) => s.name === 'sas-reader')!,
-];
+export const ZOOM_SCENES: Scene[] = [scene('invite'), scene('lobby'), scene('sas-reader')];
 
 /** Pin the theme before first paint the way the app's own prefs do (localStorage → data-theme). */
 export async function pinTheme(page: Page, theme: Theme): Promise<void> {
@@ -738,6 +988,10 @@ export async function settle(page: Page): Promise<void> {
   );
 }
 
+export async function silentSockets(page: Page): Promise<void> {
+  await page.routeWebSocket(/.*/, () => {});
+}
+
 export async function open(page: Page, theme: Theme, scene: Scene): Promise<void> {
   await pinTheme(page, theme);
   // The DEV diagnostics strip (tree-shaken from the production bundle) is not part of any screen:
@@ -749,9 +1003,12 @@ export async function open(page: Page, theme: Theme, scene: Scene): Promise<void
       document.head.append(style);
     });
   });
+  if (scene.device) await silentSockets(page);
   await scene.init?.(page);
   await page.goto('/', { waitUntil: 'load' });
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+  if (scene.device)
+    await expect(page.locator('.hs-app')).toHaveAttribute('data-device', scene.device);
   await scene.setup(page);
   await settle(page);
 }
