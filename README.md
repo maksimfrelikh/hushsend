@@ -140,7 +140,9 @@ printed ✗ for every file).
 
 **The live site is built from a branch and carries no attestation (since 2026-11-30).** It serves
 `home-v2`, so `--attest` reads ✗ for its changed files by construction; check it with `--manifest`
-as below (the CI run on the deployed commit: [the deploy](docs/test-runs/2026-11-30.md)).
+as below. Done 2026-11-30 for `14c532c`: the manifest of a CI run started by hand on that commit
+matched every served file ([the deploy](docs/test-runs/2026-11-30.md)) — a match with an independent
+build, still without a signature.
 
 **Only `main` is attested.** CI runs on a push to `main` and on pull requests, and signs the
 provenance only for a push to `main` (`ci.yml`, *Attest build provenance*). A build deployed from
@@ -179,9 +181,9 @@ the designed screen set (English only for now; the RU table is kept, the switch 
 desktop home — § Invite — one link and one set of words for one receiver), deployed by the owner's
 word: the frontend from `14c532c`, the signaling server from hush-signaling-server `50e4085`
 ([the deploy](docs/test-runs/2026-11-30.md)). `main` stays the stable branch, untouched (`04ed768`,
-the home with a screen per method, served until that day); going back is § Deploy notes. NOT checked
-on the live new home: any real device (§ Phase G), and — at the time of writing — the independent CI
-build of the deployed commit (§ Verifying what you were served). **587 vitest tests** (2026-11-30, re-run on `home-v2` with the desktop home and its review
+the home with a screen per method, served until that day); going back is § Deploy notes. The deployed
+bytes match an independent CI build of `14c532c` (unsigned — § Verifying what you were served). NOT
+checked on the live new home: any real device (§ Phase G). **587 vitest tests** (2026-11-30, re-run on `home-v2` with the desktop home and its review
 fixes — § Invite — one link and one set of words for one receiver; the client; the signaling
 server's own run in its repository) and a
 Playwright e2e suite — **123 cases per engine: 121 run on chromium, 117 on firefox, 117 on webkit**
