@@ -164,7 +164,8 @@ in and the hush-signaling-server pin moved to its invite / `kick` commit, on the
 were not re-run); after the review fixes the same day, vitest 557 of 557 and the chromium e2e again
 67 passed, 2 skipped. With the home and Invite screens (later on 2026-11-29, the owner's Mac):
 vitest 561 of 561, the chromium e2e 83 passed and 2 skipped, the phone profile 5 of 5 (two loopback
-STUN servers); the axe and screenshot gates were not re-run — their scenes still describe the old
+STUN servers); after the review fixes (2026-11-30) vitest 572 of 572, chromium 89 passed and 2
+skipped, the phone profile 5 of 5; the axe and screenshot gates were not re-run — their scenes still describe the old
 home, Share and words screens and are rewritten with the screenshot baselines in a later stage.
 Refresh them here whenever the suite grows.
 
