@@ -2544,8 +2544,9 @@ change travels live in the kit's own notes; its `README.md` is the consumer cont
   (`page.routeWebSocket`), so a desktop page's codes stay `creating` and an entry stays held, and each
   scene sets its codes through the `invite` slice. The screens after the home (lobby, SAS, Connecting,
   Reconnect wait, Transfer, Failed, key changed) are the same on both devices and keep their 375 / 680
-  / 1440 matrix. A touch scene is captured by growing the viewport to the page, not as a full-page
-  shot: Chromium drops the touch emulation for the length of a full-page capture.
+  / 1440 matrix. A home scene is captured by growing the viewport to the page, not as a full-page
+  shot: for the length of a full-page capture Chromium drops the touch emulation and passes through
+  a 1px-wide viewport, which folds the desktop home's columns and remounts what is open in them.
 
 ## Deploy — the frontend and nginx
 

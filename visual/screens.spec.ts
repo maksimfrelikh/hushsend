@@ -23,8 +23,8 @@ import {
    doubled.
    ============================================================ */
 
-async function capture(page: Page, name: string, touch: boolean): Promise<void> {
-  if (!touch) {
+async function capture(page: Page, name: string, grow: boolean): Promise<void> {
+  if (!grow) {
     await expect(page).toHaveScreenshot(name, { fullPage: true });
     return;
   }
@@ -57,7 +57,7 @@ for (const group of GROUPS) {
           if (!viewportsOf(scene).some((v) => v.name === vp.name)) continue;
           test(scene.name, async ({ page }) => {
             await open(page, theme, scene);
-            await capture(page, `${scene.name}-${vp.name}-${theme}.png`, scene.device === 'touch');
+            await capture(page, `${scene.name}-${vp.name}-${theme}.png`, !!scene.device);
           });
         }
       });
@@ -77,7 +77,7 @@ for (const scene of ZOOM_SCENES) {
         await open(page, theme, scene);
         await page.addStyleTag({ content: 'html { font-size: 200%; }' });
         await settle(page);
-        await capture(page, `${scene.name}-w375-zoom200-${theme}.png`, scene.device === 'touch');
+        await capture(page, `${scene.name}-w375-zoom200-${theme}.png`, !!scene.device);
       });
     }
   });
