@@ -47,7 +47,8 @@ export function Scanner({ onLink }: { onLink: (link: ParsedLink) => void }): Rea
   }, []);
 
   useEffect(() => {
-    if (!visible || found.current) return;
+    // Unavailable stays unavailable: a tab shown again does not turn on a camera nothing can read.
+    if (!visible || found.current || unavailable) return;
     let stream: MediaStream | null = null;
     let raf = 0;
     let detector: Awaited<ReturnType<typeof createQrDetector>> | null = null;
@@ -129,7 +130,7 @@ export function Scanner({ onLink }: { onLink: (link: ParsedLink) => void }): Rea
       stop();
       setStreaming(false);
     };
-  }, [visible]);
+  }, [visible, unavailable]);
 
   return (
     <div

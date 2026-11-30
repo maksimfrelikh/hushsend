@@ -165,7 +165,8 @@ were not re-run); after the review fixes the same day, vitest 557 of 557 and the
 67 passed, 2 skipped. With the home and Invite screens (later on 2026-11-29, the owner's Mac):
 vitest 561 of 561, the chromium e2e 83 passed and 2 skipped, the phone profile 5 of 5 (two loopback
 STUN servers); after the review fixes (2026-11-30) vitest 572 of 572, chromium 89 passed and 2
-skipped, the phone profile 5 of 5; the axe and screenshot gates were not re-run — their scenes still describe the old
+skipped, the phone profile 5 of 5; after the second round (the link-only rule, the owner-ended
+rooms) vitest 575 of 575, chromium 94 passed and 2 skipped, the phone profile 5 of 5; the axe and screenshot gates were not re-run — their scenes still describe the old
 home, Share and words screens and are rewritten with the screenshot baselines in a later stage.
 Refresh them here whenever the suite grows.
 
@@ -363,9 +364,11 @@ is not something the architecture attempts to conceal.
   The fingerprint that is MAC'd is the one certificate the peer's description names — a description
   naming more than one is refused — and the certificate DTLS accepted is checked against it when the
   channel opens (since 2026-11-23, § Crypto). The side that catches such an attempt is told it is an
-  attack ("This channel may be compromised"): on the creator of an invite a refused description, or a
-  key-confirmation mismatch by the link, ends the invite with its codes rather than counting one more
-  attempt (§ Invite — one link and one set of words for one receiver).
+  attack ("This channel may be compromised"): on the creator of an invite reached by its LINK — whose
+  128-bit token only the link's holder and the server know — a refused description or a
+  key-confirmation mismatch ends the invite with its codes. By the public WORD the same is one counted
+  attempt: anyone can try the word, and ending the invite on one try would hand them a way to destroy
+  it (§ Invite — one link and one set of words for one receiver).
 - **No file bytes before authentication**, both directions, enforced in the core rather than the UI.
 - **The signaling socket closes the moment a pair authenticates**, for every method including
   reconnect. A server that stays off the path therefore learns no session duration.
@@ -1306,18 +1309,23 @@ UI. Code: `SessionController.createInviteSession` and the invite section after t
   way, where a plain link reads it as the direct failure; ICE failing with the guest still there
   stays that failure, with "Retry with relay". At the cap: `destroy` (both names go at once), then
   the socket closes, and the failure reason is the words creator's `attempts`.
-- **What ends the invite for good, as compromised** (2026-11-29, the owner: the signal of an attack
-  stays what it was before the invite). Two failures have no honest cause and are not counted
-  attempts: a description refused by the one-fingerprint rule (§ Crypto) on EITHER path, words
-  included, and a key-confirmation mismatch on the LINK path (`via: 'token'`) — a link's secret cannot
-  be mistyped (`failInviteForGood`). The attempt is torn down, both names are destroyed before the
-  socket closes, the coordinator closes the room, and the creator sees "This channel may be
-  compromised" (the `mismatch` variant), whose button makes a new invite ("Start over") beside "Back
-  home". What each side sees: the joiner whose description was doctored — its room ended under it
-  (4010 `destroyed`) or its seat freed (4013) — reads the plain "Couldn't connect", never "Lost the
-  connection to the server"; a joiner that refused the creator's doctored description is a plain link
-  or words session and sees "compromised" itself, while the creator counts a guest that left. Inside
-  a "Retry with relay" nothing changes: a refusal there was already `mismatch` on both sides.
+- **What ends the invite for good, as compromised** (2026-11-29/30, the owner: the signal of an attack
+  stays what it was before the invite). Only on the LINK path (`via: 'token'`): a description refused
+  by the one-fingerprint rule (§ Crypto), and a key-confirmation mismatch — the 128-bit token is known
+  only to the link's holder and the server, and the link's secret cannot be mistyped, so neither has
+  an honest cause there (`failInviteForGood`). The attempt is torn down, both names are destroyed
+  before the socket closes, the coordinator closes the room, and the creator sees "This channel may
+  be compromised" (the `mismatch` variant), whose button makes a new invite ("Start over") beside
+  "Back home". The WORD path is excluded on purpose: the first word is public, CPace does not fail
+  early on a wrong password and descriptions cross before the key-confirmation, so a stranger with the
+  word alone could otherwise destroy somebody else's invite in ONE try where the cap takes ten — there
+  a doctored description is one more counted attempt, as a wrong guess is. What each side sees: a
+  joiner of a 1:1 room (the words or a link) that the owner ended under it — `room-closed` or 4010
+  `destroyed`, or its seat freed with 4013 — reads the plain "Couldn't connect" (an expiry and "no such
+  room" keep their own copy; a member of a 4-digit lobby whose room went keeps "Room not found or code
+  expired"); a joiner that refused the creator's doctored description is a plain link or words session
+  and sees "compromised" itself, while the creator counts a guest that left. Inside a "Retry with
+  relay" nothing changes: a refusal there was already `mismatch` on both sides.
 - **Old server.** A server from before invites answers the unknown `codeType` with a 4-digit room.
   `welcome.room` that is not a word of the list is refused at once and the socket closed
   (`INVITE_UNSUPPORTED_REASON`).
@@ -1386,7 +1394,7 @@ UI. Code: `SessionController.createInviteSession` and the invite section after t
   counted `via`, both closed checks, one counter with a kick after each failure, destroy before close
   at the cap, the old server, a lie about `via` either way, the schema, a mismatch whose channel
   closes inside the teardown counted once, what ends the invite as compromised and what stays an
-  attempt) and
+  attempt, by the link and by the word, a joiner whose room the owner ended) and
   `invite/InviteCoordinator.test.ts` (the winner and the quiet loser with no `connection/reset`, the
   paused room answering `busy`, no socket left at `connected`, a terminal failure, back to the same
   codes or on to the lobby, the room promoted, the TTL, `lost`, 4012, entries and a link while waiting,
@@ -1547,8 +1555,9 @@ UI. Code: `SessionController.createInviteSession` and the invite section after t
   engine without the call gives no second opinion and lock 1 stands alone. A refusal reaches the
   session as `onTampered` → `failPairing` → the method's own teardown with
   `DESCRIPTION_TAMPERED_REASON`, which `FailedScreen` shows as "compromised"; no channel is ever
-  handed over. On the creator of an invite the refusal ends the invite instead of counting an attempt
-  (§ Invite — what ends the invite for good). What an honest browser could trip over: one that lists two different fingerprints
+  handed over. On the creator of an invite reached by its LINK the refusal ends the invite instead of
+  counting an attempt; by its public word it is one counted attempt, so a stranger cannot end somebody
+  else's invite with one try (§ Invite — what ends the invite for good). What an honest browser could trip over: one that lists two different fingerprints
   for itself — two hash functions of one certificate, or a second certificate. None of the three
   engines does (each writes one `sha-256` line, repeated per media section at most), and such a
   browser would now fail to pair, visibly. Tests: `fingerprint.test.ts`,
@@ -1556,8 +1565,9 @@ UI. Code: `SessionController.createInviteSession` and the invite section after t
   engine, the second and the racing description, the wrong kind, the engine keeping another value,
   the certificate check), `tests/e2e/fingerprint.spec.ts` (each engine, a second line added to what
   one tab sends: the invite's link in three arrangements with the inviter's descriptions doctored,
-  the joiner's doctored by the link and by the words (the inviter's invite ended as compromised, the
-  joiner on "Couldn't connect"), and room — refused as compromised with no DataChannel ever open; against the code before the fix the Firefox pair given "the honest line, then
+  the joiner's doctored by the link (the inviter's invite ended as compromised, the joiner on
+  "Couldn't connect") and by the word with wrong secret words (one counted attempt, the same codes,
+  an honest guest still gets in), and room — refused as compromised with no DataChannel ever open; against the code before the fix the Firefox pair given "the honest line, then
   another" connected, and in a room both sides were shown the three words).
   The construction is
   **domain-parameterised** (`makeConfirmation`/`verifyConfirmation` take a `ConfirmationDomain`
@@ -2379,7 +2389,9 @@ change travels live in the kit's own notes; its `README.md` is the consumer cont
   Cancel, one closing the other — then Invite someone, a Reconnect section only with a paired device
   (per-device Reconnect + a per-device × that forgets every pin of that peer —
   `recentDevices.forgetDevice` — and the global "Forget pinned devices"; no title and no empty state
-  without one), then "About privacy and security" as collapsible details. Messages sit in reserved
+  without one), then "About privacy and security" as collapsible details. The code's and the link's
+  Join sit in slots of one width — as wide as Cancel, which takes Join's place while held — so both
+  fields end on one edge, at rest and held. Messages sit in reserved
   20px lines (under the link field, under the word fields, inside the viewfinder) and never move the
   layout. Invite: the QR (220px, the room beside it, centred on it) with the link, Copy link and Share
   (Share only where `navigator.share` exists), then "Read these words aloud", the failed-attempts line
@@ -2408,8 +2420,9 @@ change travels live in the kit's own notes; its `README.md` is the consumer cont
   verification interrupted with "Restart verification", direct failed (± this network named as the
   reason — § Network check) with "Retry with relay" (± "your peer has tapped it"), no path even through
   the relay (with "Try again" while the pairing can continue), the peer did not join the retry (with
-  "Start over"), ± relay hint, this browser can't send files (no WebRTC), generic — also when the room's
-  owner ended it under a joiner (4013 / 4010 `destroyed`), which is not the network — and words with
+  "Start over"), ± relay hint, this browser can't send files (no WebRTC), generic — also when the
+  owner of a 1:1 room ended it under a joiner (`room-closed` / 4010 `destroyed` / 4013), which is not
+  the network — and words with
   "New words" for the side whose words they were). "Retry with relay" — "Try again" on a side already in Reliable — is the one retry there
   is, because it changes what failed: the mode. Tapped first, it waits on `RelayWaitScreen` for the
   peer's tap (§ Max-privacy strict model). A browser without WebRTC

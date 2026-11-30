@@ -220,3 +220,41 @@ test('a link from the address bar while the codes are expired: no expired Invite
   await expect(a.getByTestId('invite-btn')).toBeVisible();
   await expect(a.getByTestId('invite')).toHaveCount(0);
 });
+
+/**
+ * A joiner whose 1:1 room its owner ends mid-pairing (here: the owner's tab closes, which destroys the
+ * invite) reads "Couldn't connect" — by the words and by the link alike; an expiry or no room keeps its
+ * own copy. A member of the 4-digit LOBBY whose room went keeps "Room not found or code expired".
+ */
+for (const by of ['words', 'link'] as const) {
+  test(`the owner ends the room while a guest by the ${by} pairs: the guest reads "Couldn’t connect"`, async ({
+    context,
+  }) => {
+    const a = await tab(context, '&gateDelayMs=8000');
+    const codes = await openInvite(a);
+    const b = await tab(context);
+    if (by === 'words') await pickWords(b, codes.words);
+    else await joinByLinkField(b, codes.link, 'type');
+    await expect(a.getByTestId('status')).toHaveText('pairing', { timeout: 30_000 });
+    await a.close();
+    await expect(b.getByTestId('status')).toHaveText('failed', { timeout: 30_000 });
+    await expect(b.getByTestId('failure')).toHaveAttribute('data-variant', 'generic');
+    await expect(b.getByRole('heading', { level: 2 })).toHaveText('Couldn’t connect');
+  });
+}
+
+test('a lobby member whose room went with the owner\'s 1:1 success reads "Room not found or code expired"', async ({
+  context,
+}) => {
+  const a = await tab(context, '&gateDelayMs=6000');
+  const codes = await openInvite(a);
+  const b = await tab(context);
+  await joinByLinkField(b, codes.link, 'type');
+  await expect(a.getByTestId('status')).toHaveText('pairing', { timeout: 30_000 });
+  const c = await tab(context);
+  await joinSasRoom(c, codes.room);
+  await expect(c.getByTestId('status')).toHaveText('awaitingPeer', { timeout: 30_000 });
+  await expect(a.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
+  await expect(c.getByTestId('status')).toHaveText('failed', { timeout: 30_000 });
+  await expect(c.getByRole('heading', { level: 2 })).toHaveText('Room not found or code expired');
+});

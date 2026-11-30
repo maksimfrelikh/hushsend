@@ -141,16 +141,24 @@ export function LinkField({
             </Held>
           ) : null}
         </div>
-        <Held inline>
-          <Pill
-            type="submit"
-            variant={value.trim() ? 'primary' : 'secondary'}
-            testId="link-join-btn"
-            disabled={!value.trim()}
-          >
-            {t('joinBtn')}
-          </Pill>
-        </Held>
+        {/* The same slot as the room code's Join / Cancel, so both fields end on one edge. */}
+        <div className="hs-slot">
+          <div>
+            <Held inline>
+              <Pill
+                type="submit"
+                variant={value.trim() ? 'primary' : 'secondary'}
+                testId="link-join-btn"
+                disabled={!value.trim()}
+              >
+                {t('joinBtn')}
+              </Pill>
+            </Held>
+          </div>
+          <div className="hs-slot__off" aria-hidden="true" inert>
+            <Pill tabIndex={-1}>{t('cancel')}</Pill>
+          </div>
+        </div>
       </form>
       <div className="hs-space" style={{ height: 6 }} aria-hidden="true" />
       <MessageLine id="hs-link-error" testId="link-error">

@@ -245,3 +245,51 @@ test('the scanner lets the camera go while the tab is hidden and takes it again 
   await expect.poll(async () => (await counts()).gum).toBeGreaterThan(opened.gum);
   await expect(page.getByTestId('scan-camera-error')).toHaveCount(0);
 });
+
+test('once the scanner says "Camera unavailable", a tab hidden and shown again does not turn a camera on', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __gum: number; __hidden: boolean };
+    w.__gum = 0;
+    w.__hidden = false;
+    Object.defineProperty(document, 'visibilityState', { get: () => (w.__hidden ? 'hidden' : 'visible') });
+    if (navigator.mediaDevices) {
+      navigator.mediaDevices.getUserMedia = async () => {
+        w.__gum += 1;
+        throw new DOMException('denied', 'NotAllowedError');
+      };
+    }
+  });
+  await page.goto('/');
+  await page.getByTestId('scan-qr-btn').click();
+  await expect(page.getByTestId('scan-camera-error')).toBeVisible();
+  await page.waitForTimeout(300);
+  const asked = await page.evaluate(() => (window as unknown as { __gum: number }).__gum);
+  for (const hidden of [true, false]) {
+    await page.evaluate((h) => {
+      (window as unknown as { __hidden: boolean }).__hidden = h;
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+  }
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => (window as unknown as { __gum: number }).__gum)).toBe(asked);
+  await expect(page.getByTestId('scan-camera-error')).toBeVisible();
+});
+
+test('the room code and the link fields end on one edge, at rest and while held', async ({ page }) => {
+  await page.goto('/');
+  const edges = async (): Promise<[number, number]> => [
+    (await placeOf(page, 'room-sas-input')).x + (await placeOf(page, 'room-sas-input')).w,
+    await page.locator('.hs-linkfield').evaluate((el) => el.getBoundingClientRect().right + window.scrollX),
+  ];
+  const [code, link] = await edges();
+  expect(Math.abs(code - link)).toBeLessThan(1);
+  await holdEntries(page);
+  await page.getByTestId('room-sas-input').fill('4827');
+  await page.getByTestId('join-room-sas-btn').click();
+  await expect(page.getByTestId('code-cancel-btn')).toBeVisible();
+  const [heldCode, heldLink] = await edges();
+  expect(Math.abs(heldCode - heldLink)).toBeLessThan(1);
+  expect(Math.abs(heldCode - code)).toBeLessThan(1);
+});

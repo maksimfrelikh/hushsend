@@ -702,6 +702,13 @@ const RELAY_RETRY_NO_SHOW_REASON = 'the peer did not join the retry';
 export const WAIT_EXPIRED_REASON = 'nobody joined before the code expired';
 
 /**
+ * A 1:1 room (the words or a link) that its owner ended while this side was pairing in it — the
+ * server's `room-closed` with the reason `destroyed`. Not an expiry and not the network: FailedScreen
+ * shows the plain "Couldn't connect" for it, as for a close with 4010 `destroyed` or 4013.
+ */
+export const ROOM_ENDED_BY_OWNER_REASON = 'the room was ended by its owner';
+
+/**
  * The failure reason when an invite ran out of attempts (README § Invite — one link and one set of
  * words for one receiver): the same marker the words creator ends on at its cap, so the failure screen
  * says the same thing.
@@ -1516,8 +1523,10 @@ export class SessionController {
   private onPeerTampered(reason: string): void {
     if (this.established) return;
     this.dispatch(devActions.appendLog(`webrtc: ${reason}`));
-    // An invite does not wait again after this: there is no honest reason for it (README § Invite).
-    if (this.invite?.engaged) {
+    // Through the invite's LINK this ends the invite (README § Invite): only the link's holder and
+    // the server know its 128-bit token. By the WORD — a public word anyone can try — it is one more
+    // counted attempt, or one stranger could destroy somebody else's invite with a single guess.
+    if (this.invite?.engaged && this.method === 'link') {
       this.failInviteForGood(reason);
       return;
     }
@@ -2221,8 +2230,8 @@ export class SessionController {
   }
 
   /**
-   * An attempt through the invite that ends it for good, as compromised: a description refused by the
-   * one-fingerprint rule (any path), or a key-confirmation mismatch on the link path. The attempt is
+   * An attempt through the invite that ends it for good, as compromised — on the LINK path only: a
+   * description refused by the one-fingerprint rule, or a key-confirmation mismatch. The attempt is
    * torn down, both names of the invite are destroyed before the socket closes (the coordinator then
    * closes the room, as for every terminal failure of the invite), and the failure reason is the one
    * FailedScreen shows as "This channel may be compromised". One-shot per attempt.
@@ -2419,10 +2428,10 @@ export class SessionController {
    * in-flight transfer (the headline 10 GB transfer can easily run longer than the TTL). We just
    * note it (signaling is single-use from here on, which also lines up with future reconnect).
    *
-   * BEFORE connected it's a real failure: stop with reason 'expired' (the harness offers fresh
-   * words via regenerate — A makes a new room, B re-enters).
+   * BEFORE connected it's a real failure: 'expired' for an expiry, ROOM_ENDED_BY_OWNER_REASON when the
+   * owner destroyed the room under us (its invite ended, or reached the cap).
    */
-  private onRoomClosed(_reason: string): void {
+  private onRoomClosed(reason: string): void {
     // A failed session is over whatever the room does next. Above all a words pairing waiting for
     // "Retry with relay": its word room expires 3 minutes after it was made, and the teardown below
     // would take the CPace key the retry is going to authenticate with.
@@ -2455,7 +2464,11 @@ export class SessionController {
     const waiting = this.waitingInRoom;
     this.teardownPeerOnly();
     this.signaling?.close();
-    this.fail(new Error(waiting ? WAIT_EXPIRED_REASON : 'expired'));
+    this.fail(
+      new Error(
+        waiting ? WAIT_EXPIRED_REASON : reason === 'destroyed' ? ROOM_ENDED_BY_OWNER_REASON : 'expired',
+      ),
+    );
   }
 
   /** Stash the peer's confirmation tag and try to settle (order-independent with our own). Used by
@@ -2840,7 +2853,9 @@ export class SessionController {
       this.signalingGone = `signaling closed (code ${code}${reason ? `: ${reason}` : ''})`;
       return;
     }
-    if (code === 4010 && this.waitingInRoom) {
+    // Our wait ran out — but not a room its owner destroyed under a lobby member: that reads as the
+    // room being gone ("Room not found or code expired"), not as nobody having come in time.
+    if (code === 4010 && this.waitingInRoom && reason !== 'destroyed') {
       this.fail(new Error(WAIT_EXPIRED_REASON));
       return;
     }

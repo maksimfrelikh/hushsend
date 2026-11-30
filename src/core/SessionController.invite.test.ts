@@ -25,6 +25,7 @@ import {
   SessionController,
   ATTEMPTS_REASON,
   INVITE_UNSUPPORTED_REASON,
+  ROOM_ENDED_BY_OWNER_REASON,
   type SessionHooks,
 } from './SessionController';
 import { hub, resetTransport, type MockPeerConnection } from './testing/fakeTransport';
@@ -308,7 +309,10 @@ describe('one counter across both names, a kick after each failure, destroy at t
   });
 });
 
-describe('what ends the invite for good, as compromised', () => {
+const TAMPERED =
+  'the connection description was tampered with — it must name exactly one certificate (possible man-in-the-middle)';
+
+describe('what ends the invite for good, as compromised — the link path only', () => {
   it('a wrong secret by the TOKEN: no honest cause — failed as a mismatch, both names destroyed before close, not counted', async () => {
     const a = await made();
     const aId = a.internals.signaling!.id;
@@ -329,26 +333,36 @@ describe('what ends the invite for good, as compromised', () => {
     expect(hub.rooms.has(token)).toBe(false);
   });
 
-  it.each(['word', 'token'] as const)(
-    'a description refused by the one-fingerprint rule (by the %s): ended for good, not counted',
-    async (via) => {
-      const a = await made();
-      const aId = a.internals.signaling!.id;
-      await (via === 'word' ? joinByWord(a) : joinByToken(a));
-      pc(a).handlers.onTampered?.(
-        'the connection description was tampered with — it must name exactly one certificate (possible man-in-the-middle)',
-      );
-      await settle();
-      expect(a.internals.established).toBe(false);
-      expect(a.calls.attemptFailed).toBe(0);
-      expect(attempts(a)).toBe(0);
-      expect(a.calls.failed[0]?.[0]).toMatch(/tampered with/);
-      expect(a.state()).toMatchObject({ status: 'failed' });
-      const destroy = hub.events.indexOf(`destroy ${aId}`);
-      expect(destroy).toBeGreaterThanOrEqual(0);
-      expect(hub.events.indexOf(`close ${aId}`)).toBeGreaterThan(destroy);
-    },
-  );
+  it('a description refused by the one-fingerprint rule by the TOKEN: ended for good, not counted', async () => {
+    const a = await made();
+    const aId = a.internals.signaling!.id;
+    await joinByToken(a);
+    pc(a).handlers.onTampered?.(TAMPERED);
+    await settle();
+    expect(a.internals.established).toBe(false);
+    expect(a.calls.attemptFailed).toBe(0);
+    expect(attempts(a)).toBe(0);
+    expect(a.calls.failed[0]?.[0]).toMatch(/tampered with/);
+    expect(a.state()).toMatchObject({ status: 'failed' });
+    const destroy = hub.events.indexOf(`destroy ${aId}`);
+    expect(destroy).toBeGreaterThanOrEqual(0);
+    expect(hub.events.indexOf(`close ${aId}`)).toBeGreaterThan(destroy);
+  });
+
+  it('by the WORD the same refusal is one counted attempt — the word is public, so one guess must not end the invite', async () => {
+    const a = await made();
+    const aId = a.internals.signaling!.id;
+    const before = { ...codes(a) };
+    await joinByWord(a, /* wrong */ true);
+    pc(a).handlers.onTampered?.(TAMPERED);
+    await settle();
+    expect(a.internals.established).toBe(false);
+    expect(a.calls.failed).toEqual([]);
+    expect(a.calls.attemptFailed).toBe(1);
+    expect(attempts(a)).toBe(1);
+    expect(codes(a)).toEqual(before);
+    expect(hub.events).not.toContain(`destroy ${aId}`);
+  });
 
   it('a wrong guess by the WORDS stays a counted attempt (not compromise): the same codes, waiting again', async () => {
     const a = await made();
@@ -358,6 +372,31 @@ describe('what ends the invite for good, as compromised', () => {
     expect(a.calls.failed).toEqual([]);
     expect(a.calls.attemptFailed).toBe(1);
     expect(codes(a).state).toBe('ready');
+  });
+});
+
+describe('a joiner whose 1:1 room its owner ended', () => {
+  it('by the words, mid-pairing: the room-closed `destroyed` reads as ended by its owner, not as expired', async () => {
+    const a = await made();
+    const b = await joinByWord(a, /* wrong */ true);
+    expect(b.state().status).toBe('pairing');
+    (a.internals.signaling as unknown as { destroyRoom(): void }).destroyRoom();
+    await settle();
+    expect(b.state()).toMatchObject({ status: 'failed', error: ROOM_ENDED_BY_OWNER_REASON });
+  });
+
+  it('a member of a 4-digit lobby whose room was destroyed: the room is gone (4010 destroyed), not a wait that ran out', async () => {
+    const a = side();
+    void a.sc.createRoomSession();
+    await settle();
+    const b = side();
+    void b.sc.joinRoomSession(a.state().room!);
+    await settle();
+    expect(b.state().status).toBe('awaitingPeer');
+    (a.internals.signaling as unknown as { destroyRoom(): void }).destroyRoom();
+    await settle();
+    expect(b.state().status).toBe('failed');
+    expect(b.state().error).toMatch(/code 4010: destroyed/);
   });
 });
 

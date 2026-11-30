@@ -73,10 +73,13 @@ export function FailedScreen(): ReactElement {
 
   const lower = error.toLowerCase();
   const isMismatch = /(match|man-in-the-middle|tamper|mismatch|compromis)/.test(lower);
-  // Not when the room's owner ended it under us: let go of (4013, after a failed attempt) or destroyed
-  // (4010 'destroyed' — the invite ended, as compromised among other reasons). The network did nothing
-  // wrong there, so that reads as the plain "Couldn't connect".
-  const isEndedByOwner = /code 4013|code 4010: destroyed/.test(lower);
+  // Not when the owner of a 1:1 room ended it under us: let go of (4013, after a failed attempt) or
+  // destroyed (`room-closed` / 4010 'destroyed' — the invite ended). Neither the network nor an expiry,
+  // so that reads as the plain "Couldn't connect".
+  // Only for a 1:1 room (the words, a link): a 4-digit lobby whose room went keeps "Room not found or
+  // code expired".
+  const isEndedByOwner =
+    method !== 'room' && /code 4013|code 4010: destroyed|ended by its owner/.test(lower);
   // Our own code ran out while we waited in its room with nobody engaged — keyed off the stable
   // WAIT_EXPIRED_REASON marker, and checked BEFORE the joiner's generic not-found/expired below.
   const isWaitExpired = /nobody joined/.test(lower);

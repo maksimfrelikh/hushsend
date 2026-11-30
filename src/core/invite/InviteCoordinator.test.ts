@@ -445,9 +445,9 @@ describe('cancelInvite (Back on Invite)', () => {
 });
 
 describe('an attempt that ends the invite as compromised', () => {
-  it('a refused description: connection fails as tampered, the room goes with it, the session is marked as this page\'s own', async () => {
+  it('a refused description by the link: connection fails as tampered, the room goes with it, the session is marked as this page\'s own', async () => {
     const p = await started();
-    await joinByWord(p);
+    await joinByToken(p);
     pcOf(p.pairCtrl()).handlers.onTampered?.(
       'the connection description was tampered with — it must name exactly one certificate (possible man-in-the-middle)',
     );
@@ -462,6 +462,20 @@ describe('an attempt that ends the invite as compromised', () => {
     await settle();
     expect(p.inv().pair.state).toBe('ready');
     expect(p.inv().ownSession).toBe(false);
+  });
+
+  it('a refused description by the word: one counted attempt, back to the same codes, the room kept', async () => {
+    const p = await started();
+    const before = { pair: p.inv().pair, room: p.inv().room.code };
+    await joinByWord(p);
+    pcOf(p.pairCtrl()).handlers.onTampered?.(
+      'the connection description was tampered with — it must name exactly one certificate (possible man-in-the-middle)',
+    );
+    await settle();
+    expect(p.conn().status).toBe('idle');
+    expect(p.inv()).toMatchObject({ pair: before.pair, attempts: { count: 1, max: 10 }, ownSession: false });
+    expect(p.inv().room.code).toBe(before.room);
+    expect(openIds()).toEqual(expect.arrayContaining([p.pairId, p.roomId]));
   });
 
   it('a joiner of somebody else\'s codes is not marked as its own session', async () => {

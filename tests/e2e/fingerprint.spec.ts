@@ -8,6 +8,7 @@ import {
   lobbyConnect,
   openInvite,
   pickWords,
+  readInvite,
   readSelfId,
 } from './helpers';
 
@@ -116,9 +117,9 @@ async function expectRefused(receiver: Page, sender: Page): Promise<void> {
  *   - the INVITER's descriptions rewritten: the joiner refuses them and fails as compromised (it is a
  *     plain link session); the inviter sees a guest that left before any transport — one counted
  *     attempt, the same codes;
- *   - the JOINER's descriptions rewritten: the inviter refuses them — no honest cause exists — and its
- *     invite ends as compromised, both names destroyed; the joiner, whose room was ended under it, reads
- *     the plain "Couldn't connect", never "Lost the connection to the server".
+ *   - the JOINER's descriptions rewritten: the inviter refuses them — by the link only its holder and
+ *     the server know the token — and its invite ends as compromised, both names destroyed; the joiner,
+ *     whose room was ended under it, reads the plain "Couldn't connect". (By the word: below.)
  * In both, no channel ever opened on either side and neither authenticated.
  */
 async function noChannelNoAuth(...pages: Page[]): Promise<void> {
@@ -165,8 +166,8 @@ test('link · the joiner\'s description with a second fingerprint: the inviter e
   await expect(inviter.getByTestId('start-over-btn')).toBeVisible();
 
   await expect(joiner.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
-  await expect(joiner.getByTestId('failure')).not.toContainText('Lost the connection to the server');
-  await expect(joiner.getByTestId('failure')).toContainText('Couldn’t connect');
+  await expect(joiner.getByTestId('failure')).toHaveAttribute('data-variant', 'generic');
+  await expect(joiner.getByRole('heading', { level: 2 })).toHaveText('Couldn’t connect');
   await noChannelNoAuth(joiner, inviter);
   expect(await joiner.evaluate(() => (window as unknown as { __rewritten?: number }).__rewritten ?? 0)).toBeGreaterThan(0);
 
@@ -179,20 +180,32 @@ test('link · the joiner\'s description with a second fingerprint: the inviter e
   await expect(inviter.getByTestId('link-url')).not.toHaveText(link, { timeout: 30_000 });
 });
 
-test('words · the joiner\'s description with a second fingerprint: the inviter ends its invite as compromised too', async ({
+/**
+ * By the WORD the same doctored description is one counted attempt, not the end of the invite: the
+ * word is public, so anyone could otherwise destroy somebody else's invite with one try (README §
+ * Invite). Here a stranger knows only the public word, guesses the secret ones, and its description
+ * names a second certificate.
+ */
+test('words · a stranger with the public word, wrong secret words and a doctored description: one counted attempt, the same codes', async ({
   browser,
 }) => {
   const inviter = await openTab(browser);
-  const joiner = await openTab(browser, 'honest-then-another');
-  const { words } = await openInvite(inviter);
-  await pickWords(joiner, words);
+  const stranger = await openTab(browser, 'honest-then-another');
+  const codes = await openInvite(inviter);
+  await pickWords(stranger, [codes.words[0], codes.words[0], codes.words[0], codes.words[0], codes.words[0]]);
 
-  await expect(inviter.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
-  await expect(inviter.getByTestId('failure')).toHaveAttribute('data-variant', 'mismatch');
-  await expect(inviter.getByTestId('failure')).toHaveAttribute('data-reason', /tampered with/);
-  await expect(joiner.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
-  await expect(joiner.getByTestId('failure')).not.toContainText('Lost the connection to the server');
-  await noChannelNoAuth(joiner, inviter);
+  await expect(inviter.getByTestId('invite-attempts')).toHaveText('1 / 10 failed attempts', { timeout: 60_000 });
+  await expect(inviter.getByTestId('status')).toHaveText('idle');
+  expect(await readInvite(inviter)).toEqual(codes);
+  await expect(stranger.getByTestId('status')).toHaveText('failed', { timeout: 60_000 });
+  await noChannelNoAuth(stranger, inviter);
+  expect(await stranger.evaluate(() => (window as unknown as { __rewritten?: number }).__rewritten ?? 0)).toBeGreaterThan(0);
+
+  // The honest guest still gets in with the right words.
+  const guest = await openTab(browser);
+  await pickWords(guest, codes.words);
+  await expect(inviter.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
+  await expect(guest.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
 });
 
 test('room · a description with a second fingerprint is refused: no SAS is ever shown', async ({ browser }) => {
