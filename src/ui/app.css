@@ -414,6 +414,7 @@
 .hs-slot > * {
   grid-area: 1 / 1;
   display: flex;
+  transition-property: none;
 }
 .hs-slot > * > * {
   flex: 1 1 auto;

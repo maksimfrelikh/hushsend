@@ -69,6 +69,18 @@ export function HomeScreen(): ReactElement {
   const [entry, setEntry] = useState<Entry | null>(null);
   // Remounting the entry parts is how "back as it was" empties them (the code, the link, the words).
   const [generation, setGeneration] = useState(0);
+  const wordsBtnRef = useRef<HTMLButtonElement>(null);
+  const scanBtnRef = useRef<HTMLButtonElement>(null);
+  const refocus = useRef<'words' | 'scan' | null>(null);
+  useEffect(() => {
+    if (busy || panel !== 'none' || !refocus.current) return;
+    (refocus.current === 'words' ? wordsBtnRef : scanBtnRef).current?.focus();
+    refocus.current = null;
+  }, [busy, panel]);
+  const closePanel = (which: 'words' | 'scan'): void => {
+    refocus.current = which;
+    setPanel('none');
+  };
 
   // An entry ends (the screen is no longer held): forget which one it was.
   useEffect(() => {
@@ -81,6 +93,7 @@ export function HomeScreen(): ReactElement {
 
   const cancel = (): void => {
     session.cancelAttempt();
+    if (panel !== 'none') refocus.current = panel;
     setPanel('none');
     setEntry(null);
     setGeneration((g) => g + 1);
@@ -125,14 +138,14 @@ export function HomeScreen(): ReactElement {
       />
       <PanelCancel
         live={live === 'words'}
-        onClick={live === 'words' ? cancel : () => setPanel('none')}
+        onClick={live === 'words' ? cancel : () => closePanel('words')}
         testId="words-cancel-btn"
       />
     </div>
   );
   const wordsBtn = (
     <Held>
-      <Pill block testId="enter-words-btn" onClick={() => setPanel('words')}>
+      <Pill block ref={wordsBtnRef} testId="enter-words-btn" onClick={() => setPanel('words')}>
         {t('orWords')}
       </Pill>
     </Held>
@@ -144,14 +157,14 @@ export function HomeScreen(): ReactElement {
       </Held>
       <PanelCancel
         live={live === 'scan'}
-        onClick={live === 'scan' ? cancel : () => setPanel('none')}
+        onClick={live === 'scan' ? cancel : () => closePanel('scan')}
         testId="scan-cancel-btn"
       />
     </div>
   );
   const scanBtn = (
     <Held>
-      <Pill block testId="scan-qr-btn" onClick={() => setPanel('scan')}>
+      <Pill block ref={scanBtnRef} testId="scan-qr-btn" onClick={() => setPanel('scan')}>
         <Glyph name="scan" size={18} />
         {t('scanQr')}
       </Pill>
