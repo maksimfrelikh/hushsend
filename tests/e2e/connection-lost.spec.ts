@@ -67,7 +67,7 @@ async function openTab(browser: Browser, label: string, fragment = ''): Promise<
   return page;
 }
 
-/** Pair two tabs over a one-time link and start the 190 MiB send; returns once bytes are arriving,
+/** Pair two tabs over an invite's link and start the 190 MiB send; returns once bytes are arriving,
  *  with every download the receiver's browser started (the stream path starts one at Accept). */
 async function midTransfer(
   browser: Browser,

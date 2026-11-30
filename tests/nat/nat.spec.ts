@@ -25,7 +25,7 @@ import {
  * Two real Chromiums run the BUILT app, each in its own network namespace behind its own NAT
  * router; signaling, coturn (STUN + TURN) and the app sit on the lab's public side
  * (tests/nat/net/lib.sh has the map, up.sh builds it). A case sets each router's rule, MEASURES
- * the mapping and filtering that rule produces, pairs the two browsers with a one-time link and
+ * the mapping and filtering that rule produces, pairs the two browsers with an invite's link and
  * reads which candidate pair ICE selected.
  *
  *   1. Max ↔ Max, both NATs endpoint-independent            → connects, the pair is not a relay
@@ -193,7 +193,7 @@ function prepare(lab: Lab): Record<Router, Measured> {
   return measured;
 }
 
-/** nat-c1 creates a one-time link, nat-c2 opens it. Returns once the join is under way. */
+/** nat-c1 makes an invite, nat-c2 opens its link. Returns once the join is under way. */
 async function pair(mode: Mode): Promise<{ a: Client; b: Client; startedAt: number }> {
   const a = await openClient('r1', mode);
   const b = await openClient('r2', mode);

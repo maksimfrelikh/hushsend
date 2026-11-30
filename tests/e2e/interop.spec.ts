@@ -93,7 +93,7 @@ async function pairAndTransfer(sending: Browser, receiving: Browser, label: stri
     await sender.goto('/?forceBlob=1');
     const link = await createLink(sender, 'link');
 
-    // The joiner opens the one-time link: its fragment carries the token + secret S.
+    // The joiner opens the invite's link: its fragment carries the token + secret S.
     const receiver = await receiverCtx.newPage();
     await receiver.goto(`/?forceBlob=1${fragmentOf(link)}`);
 

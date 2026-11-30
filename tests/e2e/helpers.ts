@@ -118,7 +118,7 @@ export async function createWords(page: Page): Promise<string[]> {
   return (await openInvite(page)).words;
 }
 
-/** A opens an invite; returns its one-time link. `_kind` only names which receive path the caller
+/** A opens an invite; returns its link. `_kind` only names which receive path the caller
  *  will drive (the QR encodes exactly this link). */
 export async function createLink(page: Page, _kind: 'link' | 'qr' = 'link'): Promise<string> {
   return (await openInvite(page)).link;

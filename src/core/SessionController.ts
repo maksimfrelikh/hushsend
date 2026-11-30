@@ -2433,7 +2433,8 @@ export class SessionController {
    */
   private onRoomClosed(reason: string): void {
     // A failed session is over whatever the room does next. Above all a words pairing waiting for
-    // "Retry with relay": its word room expires 3 minutes after it was made, and the teardown below
+    // "Retry with relay": its room expires at the server's TTL from creation (an invite's 10.5 minutes,
+    // a plain words room's 3), and the teardown below
     // would take the CPace key the retry is going to authenticate with.
     if (this.ended) return;
     if (this.relayRetry?.active) {

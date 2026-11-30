@@ -30,8 +30,13 @@ file transfer is gated on an authenticated `connected` state.
 
 What the server can still observe: that two IPs rendezvoused, and how long the *pairing* took — each
 peer closes its own signaling socket the moment the authenticated connection is up, so the session
-duration is not the server's to know, for every method including reconnect. The residual risks are in
-§ What is NOT protected and the platform limits in § Platform limits; nothing is swept under the rug.
+duration is not the server's to know, for every method including reconnect. It also sees **every
+opening of the page on a computer**: the home there makes its codes the moment it is shown, so the
+server learns of each visit in a visible tab and keeps that page's two rooms for up to 10 minutes
+(on a phone or a tablet nothing is made before "Invite someone"). The codes stay on a computer's
+screen, and the short ones — a public word, a 4-digit room — can be tried by strangers within the
+server's limits (§ Risk 7). The residual risks are in § What is NOT protected and the platform limits
+in § Platform limits; nothing is swept under the rug.
 
 ## Four ways to pair
 
@@ -42,9 +47,22 @@ duration is not the server's to know, for every method including reconnect. The 
 | **Words** | one public word from the EFF short list | **CPace PAKE** over 4 secret words (~41 bits), ≤10 attempts | reading a phrase aloud, over a call |
 | **Room** | 4-digit code → a **mesh lobby** (up to 8 peers, pick who to pair with) | **SAS** — asymmetric pick-from-3: one side reads its phrase, the other picks blind | a room of people, any pair including joiner↔joiner |
 
-All four are shown at once — the link, its QR, the words and the room: on a computer on the home as
-soon as it opens, on a phone after "Invite someone" — and whoever comes by any of them is the one you
-invited (§ Invite — one link and one set of words for one receiver).
+The first three are **one invite**: the link, its QR and the five words name ONE strictly 1:1 room
+on the server — under two names, the link's token and the public word — so whoever comes first, by
+any of them, is the one guest, and failures by either count against one budget of ten. The 4-digit
+room is a separate lobby made alongside it; it lives until somebody connects through either. All of
+it is on one screen, made at once and valid for 10 minutes, with no timer shown
+(§ Invite — one link and one set of words for one receiver).
+
+**The home** is one screen too. On top, how to **join** somebody else's codes — the room code, the
+link (with Paste), "Enter code words", "Scan a QR code", each opening in place — and below it how to
+**invite**. Which of two behaviours a page has is decided once, when it loads:
+
+- **a phone or a tablet** (a coarse pointer): the home only joins; "Invite someone" makes the codes
+  and shows them on the Invite screen — the server hears nothing until that tap;
+- **a computer**: the codes are made the moment the page is shown and sit on the home beside the
+  join block; after a session that connected, new ones are made only by "New codes"
+  (§ Invite — the desktop home).
 
 Paired once, two devices can **reconnect with no human step and no code**: tap *Reconnect* on both,
 in either order, and they meet at a rendezvous derived from the pairing secret they share. Each then
@@ -88,7 +106,7 @@ The server that this threat model calls **untrusted** is also the server that ha
 JavaScript. That is the largest open risk in the product (§ Risk 1) and neither CSP nor SRI touches
 it, because the same server emits both.
 
-What exists today is a second opinion about what the bytes should be. Every push runs the CI job
+What exists today is a second opinion about what the bytes should be. Every push to `main` runs the CI job
 *reproducible build · publish + attest hashes*: it builds the bundle on a GitHub runner — a machine the
 site operator does not control — refuses to pass unless two builds of the commit are byte-identical,
 publishes the SHA-256 of every file in the public run summary, and signs a provenance attestation into
@@ -120,6 +138,14 @@ hour per public IP, shared by every machine behind it; when they run out the fil
 checked) and the exit status is 2, never the ✗ and 1 of a real mismatch (until 2026-10-10 a spent limit
 printed ✗ for every file).
 
+**Only `main` is attested.** CI runs on a push to `main` and on pull requests, and signs the
+provenance only for a push to `main` (`ci.yml`, *Attest build provenance*). A build deployed from
+any other branch — `home-v2`, for instance — therefore reads ✗ "NO signed provenance" under
+`--attest` for every file it changed, exit status 1, exactly like tampering. Such a deploy is
+checked with `--manifest` instead: run the CI workflow by hand on that commit (*Run workflow*, the
+branch picked) and take the manifest its *reproducible build* job publishes — built and published
+the same way, only not signed.
+
 `deploy/deploy-frontend.sh` writes the hashes it published to `MANIFEST.sha256` in the repo root —
 **outside `dist/`** on purpose: a file inside the published tree that CI does not build would make the
 deployed tree differ from the attested one, manufacturing the very mismatch this is meant to detect.
@@ -143,9 +169,11 @@ be verified without a reference hash.
 
 ## Status
 
-**Feature-complete and deployed.** All four methods, the codeless reconnect, the mesh lobby, TURN,
-light/dark, the designed screen set (English only for now; the RU table is kept, the switch
-hidden), and the deployment are built and live. **557 vitest tests** (2026-11-29, with the invite core and its review fixes —
+**Feature-complete.** All four methods, the codeless reconnect, the mesh lobby, TURN, light/dark and
+the designed screen set (English only for now; the RU table is kept, the switch hidden) are built.
+**Live (checked 2026-11-30): `main`** — the home with a screen per method; the new home (one invite
+with the room beside it, the desktop home — § Invite — one link and one set of words for one
+receiver) is on branch `home-v2` and NOT deployed yet (§ Decisions, the new home). **557 vitest tests** (2026-11-29, with the invite core and its review fixes —
 § Invite — one link and one set of words for one receiver; the client; the signaling
 server's own run in its repository) and a
 Playwright e2e suite — **123 cases per engine: 121 run on chromium, 117 on firefox, 117 on webkit**
@@ -206,7 +234,8 @@ compatibility build, because typescript-eslint needs the programmatic compiler A
 7.0 ships none (7.1 brings a new one). Vite strips types itself, so the bundle does not depend on
 either. When typescript-eslint supports the 7.1 API, both aliases collapse into `typescript@^7`.
 
-CI runs the cheap checks (typecheck, lint, unit, `npm run docs:check`) on every push and the Chromium
+CI runs the cheap checks (typecheck, lint, unit, `npm run docs:check`) on every push to `main` and
+on every pull request, and the Chromium
 e2e alongside them; the full engine matrix — Firefox, WebKit, the phone profile and the cross-engine
 pairs — runs nightly or on demand, because it takes ~12 minutes.
 See [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
@@ -255,8 +284,8 @@ signaling server, the app and coturn — STUN and TURN, the image and config tem
 production, taken from the hush-signaling-server commit pinned in `package.json` — on the lab's public
 side, and beside coturn a second STUN port (`tests/nat/tools/stun.ts`), the network check's other
 destination. The map is in `tests/nat/net/lib.sh`. Each case first measures what its two routers
-really do (`tests/nat/tools/probe.ts`: mapping and filtering); the first four then pair by one-time
-link and read the candidate pair ICE selected. Six cases, `tests/nat/nat.spec.ts`:
+really do (`tests/nat/tools/probe.ts`: mapping and filtering); the first four then pair by an
+invite's link and read the candidate pair ICE selected. Six cases, `tests/nat/nat.spec.ts`:
 
 - **Max ↔ Max, both NATs endpoint-independent** → connects, the selected pair is not a relay, a file
   arrives intact;
@@ -379,7 +408,11 @@ is not something the architecture attempts to conceal.
   it (§ Invite — one link and one set of words for one receiver).
 - **No file bytes before authentication**, both directions, enforced in the core rather than the UI.
 - **The signaling socket closes the moment a pair authenticates**, for every method including
-  reconnect. A server that stays off the path therefore learns no session duration.
+  reconnect. A server that stays off the path therefore learns no session duration. The page keeps
+  it that way: at `connected` it also closes every other wait it held (the invite, the room), opens
+  no socket by itself afterwards, and a computer's home makes no new codes after a session that
+  connected until the user taps "New codes" — new codes at that moment would date the end of the
+  session (§ Invite — the desktop home).
 - **A reconnect looks like a first meeting to the server** (since 2026-09-25). Two paired devices
   meet at a room name derived from their pairing secret — the same 128-bit token shape a link/QR
   meeting uses, taken the same join-or-create way — and prove they belong there with a MAC under that
@@ -480,7 +513,10 @@ single operator: `VITE_STUN_URLS` is a list and the comparison is built (`core/s
 **New 2026-11-22: a Max-privacy pairing asks STUN at its start, and asks the relay's host too.** The
 network check (§ Network check) sends a STUN Binding request to the STUN server and one to the STUN
 port of the TURN relay's coturn when a pairing STARTS — an invite made, a code entered, a link opened —
-and one more to each when the first two answers agree. Before, a Max-privacy client reached STUN only
+and one more to each when the first two answers agree. **Since 2026-11-30 (branch `home-v2`) a
+computer makes its invite when the page is shown, so there the check runs on every opening of the
+page in Max privacy** — the STUN server and the relay's host hear of each visit, not only of each
+pairing; a phone or a tablet still asks only after "Invite someone". Before, a Max-privacy client reached STUN only
 once a peer had joined, and never sent the relay's host a packet. The request carries no room, no
 token and no identity; no credential is requested, nothing is allocated, nothing is relayed. What the
 operator learns is the client's address and the moment, also for an invitation nobody answered —
@@ -594,6 +630,65 @@ proof under the identity key, so the outcome is a hard stop, not a silent impost
 screen on the honest side would end in "the other side does not know this pairing" rather than a
 clean meeting. Same exposure class as the pins themselves; tracked with them.
 
+#### Risk 7. The new home — what the server sees, codes on the screen, short codes (new, 2026-11-30)
+
+The home of branch `home-v2` (§ Invite — one link and one set of words for one receiver; not
+deployed on 2026-11-30, § Status) changes what the server observes and adds attack surface. The
+owner accepted these risks knowingly (§ Decisions, the new home); they are stated here without
+softening.
+
+- **The server sees every opening of the page on a computer.** The desktop home makes its codes —
+  two creates, the invite and the 4-digit room — as soon as the page is shown, and keeps both rooms
+  until somebody connects, the user leaves, or 10 minutes pass. So the server learns the address and
+  the moment of each visit in a visible tab, and how long the page stayed open up to those 10
+  minutes; before, a computer reached the server only after "Invite someone". A tab opened in the
+  background makes nothing until it is first shown. On a phone or a tablet nothing changed: nothing
+  is made before "Invite someone". The page itself came from the same box (§ Risk 3b), so the visit
+  as such was already visible to its operator; what is new is that the signaling service, a
+  separate process with its own logs and limits, sees it — and keeps per-visit state for 10 minutes.
+- **In Max privacy the network check runs on that opening too** — STUN and the relay's STUN port
+  hear of every visit on a computer (§ Risk 3).
+- **The codes stay on the screen.** The QR, the link, the five words and the room number sit on a
+  computer's home for as long as they are valid. Whoever sees the screen — over a shoulder, a camera,
+  a screen share, a photo — can come in through them, and the first to come is the one guest. The
+  link and the QR are not compared by the two people at all (the link secret authenticates the
+  holder, whoever that is); the words are read aloud by design; the room has the SAS, which the
+  people do compare. A guest who should not be there is visible only as the session that follows.
+- **The short codes can be enumerated within the server's limits.** The public word is one of 1 296
+  and the room number one of 10 000; joins by either are limited per address to `IP_RL_MAX` = 60 a
+  minute, not prevented. With many invites open, a random word lands in somebody's invite with a
+  probability of open invites ÷ 1 296. **What a stranger who lands there gets:** one CPace run
+  against four secret words (~41 bits) — no key, no file, no pin: the files and keys of the honest
+  pair are not at risk. **What it costs the owner of the invite:** each such entry is one counted
+  attempt of the ten, and the tenth ends the invite with its codes. **In Max privacy one entry can
+  end it:** CPace does not fail early, so the stranger reaches the WebRTC step and can simply let ICE
+  fail; the creator's side then ends on the direct failure (`failDirect`, terminal, with "Retry with
+  relay"), which is indistinguishable from an honest guest behind an unfriendly NAT — the honest
+  guest's codes are gone. (Whether the Reliable counterpart, "no path even through the relay", can be
+  provoked the same way was not examined.) **The room number** reaches a lobby: a stranger there is a
+  row in the roster and pairs only if a human picks it, and the SAS stops a MITM — but **a stranger
+  entering the room of a page whose invite is waiting closes that invite and puts the page in the
+  lobby** (the coordinator's promotion), so one correct 4-digit guess also takes the link, QR and
+  words away.
+- **What ends an invite as compromised is narrowed to the link.** On the link path a refused
+  description or a key-confirmation mismatch ends the invite for good: only the link's holder and the
+  server know the 128-bit token. On the word path every failure is a counted attempt, never a
+  terminal end, because the first word is public: a stranger with the word alone could otherwise end
+  somebody else's invite in ONE try where the cap takes ten. The price: an interposition caught on the
+  word path reads as a wrong guess, not as an attack (§ Invite — what ends the invite for good).
+- **What the server still does not learn: when an authenticated session ends.** At `connected` the
+  page closes every socket it holds and opens none by itself afterwards; after a session that
+  connected, a computer makes new codes only on "New codes" (§ What IS protected).
+- **Shared addresses make it a denial of service.** One open desktop tab holds two sockets and two
+  rooms. `MAX_CONNS_PER_IP` = 64 is reached by 32 open desktop tabs behind one address (an office, a
+  carrier NAT); each opening spends two of the 120 creates a minute (`IP_CREATE_RL_MAX`). Beyond that
+  the codes read as refused and the home says "Try again" — the join block still works. The word space
+  is shared by every invite on the server: 1 296 words, each held up to 10.5 minutes, so about 1 300
+  open desktop tabs worldwide — or an attacker holding sockets from about 21 addresses at 64 each —
+  leave no word, and every new invite is refused (4005) until words come free. The server-side
+  remedies are open in hush-signaling-server's README (its Backlog); the client side is under
+  § Pre-launch review.
+
 ---
 
 ### What can honestly be told to users today
@@ -606,6 +701,8 @@ clean meeting. Same exposure class as the pins themselves; tracked with them.
 > and observe the size and duration of a transfer — not its contents — and we cannot yet reliably
 > detect that. It also delivers the app itself, so a compelled operator could serve you a modified
 > version. And your internet provider can see that you connected directly to your correspondent.
+> On a computer, opening the page already tells our server that you opened it, and the codes on
+> your screen let in whoever sees them first.
 >
 > If those matter to you, use a VPN on both sides.
 
@@ -670,6 +767,8 @@ with a reason.
 desktop browsers outside Playwright. **Max privacy across networks** has connected nowhere yet: the
 only pairs tried had a phone on a carrier with a symmetric NAT (§ Platform limits); two ordinary Wi-Fi
 networks in different places, another carrier, and a pair with IPv6 on both sides were not tried.
+**The new home of branch `home-v2`** (2026-11-29/30) has been on no real device at all — the gates
+and the e2e only (§ Phase G).
 
 ### Where a received file goes
 
@@ -726,6 +825,11 @@ Chosen per offer, before it reaches the screen — the order and the reasons are
   Reliable connects such pairs through the relay. Since 2026-11-22 the app checks its own side when a
   Max-privacy pairing starts and warns before the wait (§ Network check) — seen on that carrier
   2026-11-23, with no warning on the home line (test plan case C7).
+- **On a computer the codes are made only in a visible tab** (branch `home-v2`, § Invite — the
+  desktop home): a tab opened in the background or prerendered makes them when it is first shown;
+  codes already made stay while it is hidden. Which home a page has is read once at load from
+  `(pointer: coarse)`: a tablet with a trackpad or a mouse attached at that moment, or a touchscreen
+  laptop, may get the other one; what an iPad with a trackpad answers was not checked (§ Backlog).
 - **Playwright's WebKit does not resolve a STUN host name**: against
   `stun:stun.hushsend.frelikh.dev:3479` it gathered no `srflx` candidate, against the same server by
   IP address it did (measured 2026-11-22, WebKit 27.2). Safari does resolve it (the iOS Simulator's
@@ -955,6 +1059,16 @@ an empty log. Log which guard fired; fail closed on states that should be unreac
 All four resolve to the same FSM and the same DataChannel transfer; they differ only in how
 peers rendezvous + authenticate.
 
+**Who creates what (since 2026-11-29).** The subsections below describe each method from both ends,
+as the protocol runs it. In the client the creating side of words, link and QR is always ONE invite
+— a single 1:1 room under the link's token and a public word, with both secrets held in reserve
+until a guest's name picks one (§ Invite — one link and one set of words for one receiver) — and the
+4-digit room is made beside it. A plain words room (`create=1&codeType=word`) or a token room taken
+for a link alone is no longer made by the client; the server still accepts both (an older client, and
+the token rooms of the reconnect and of "Retry with relay"). The JOINING side is unchanged: it joins
+by `codeType=word` or `codeType=token` and runs the words or link path without knowing it met an
+invite. So where a subsection says "A creates", read "the invite's creator".
+
 #### Per-pairing role (initiator/responder) — by readable-id order
 `this.role` (the transport/crypto initiator|responder) is fixed **PER-PAIRING from the two readable
 ids** — the lexicographically **smaller id is the `initiator`**, the larger the `responder`
@@ -1046,9 +1160,10 @@ untrusted-server transcript is not offline-attackable).
 - Phrase = **5 words = 1 rendezvous + 4 secret** (~41-bit secret).
   - **rendezvous word** = room id. PUBLIC, server-allocated, from the same EFF short #2 list.
   - **4 secret words** = the CPace password. Client-generated, **never sent to the server**.
-- A-side: `create=1&codeType=word` → server allocates rendezvous word from EFF short #2 →
-  client generates 4 secret words → shows all 5 in order → A reads them aloud → waits
-  (`awaitingPeer`).
+- A-side (the invite's creator since 2026-11-29): `create=1&codeType=invite&room=<token>` → server
+  allocates the rendezvous word from EFF short #2 → client generates 4 secret words → shows all 5 in
+  order beside the link and the QR → A reads them aloud → waits (the invite slice; `connection` stays
+  `idle` until a guest engages). Before that day: `create=1&codeType=word`, a words room of its own.
 - B-side picker: 5 positions, each its own **autocomplete** input over the **full** wordlist
   (type ≥3 chars → unique word → tap). The per-position list MUST be the full list — never a
   short "correct + decoys" set (B can't know the answer; transmitting candidates would leak
@@ -1073,18 +1188,20 @@ untrusted-server transcript is not offline-attackable).
   a post-connect `peer-left` (the client's own close-on-`connected`, or the peer's) is ignored. This
   does NOT weaken the bound — every actual guess (tag comparison) is still counted. See § Signaling
   WS lifecycle. On reaching the
-  cap or if a server-side TTL (**WORD_ROOM_TTL_MS = 180000**, ~3 min) expires **before**
-  `connected`, the word-room is invalidated → invalidates the rendezvous. After `connected`,
-  TTL does NOT tear down the already-authenticated P2P connection; the client closes signaling
-  itself on `connected` (1:1 privacy — server learns no duration) and the DataChannel persists,
-  allowing long transfers (10GB+ at typical speeds may exceed 3 min).
-  A counts attempts and can manually regenerate (fresh 5 words, new room). This bounds online
+  cap, or when the invite's time runs out **before** `connected` (the client's `INVITE_TTL_MS`, 600 s,
+  under the server's `INVITE_ROOM_TTL_MS`, 630 s from create — § Invite; a plain words room of an older
+  client: `WORD_ROOM_TTL_MS`, 180 s), the room is invalidated → invalidates the rendezvous. After
+  `connected`, TTL does NOT tear down the already-authenticated P2P connection; the client closes
+  signaling itself on `connected` (1:1 privacy — server learns no duration) and the DataChannel
+  persists, allowing long transfers that outlast any room TTL.
+  A counts attempts and can manually regenerate (fresh codes, new room). This bounds online
   guessing: ≤10 tries × ~2 per guess ≈ 2^4 vs 2^41 secret space. Below the cap A frees the seat
   itself after every failed attempt (`{type:'kick', peerId}` — the server closes that joiner with 4013
   `removed`; since 2026-11-29), so a joiner that failed and keeps its socket open cannot hold the 1:1
   room until the TTL.
-- Server: word-rooms cap at **2 peers max** (creator + one joiner; 3rd joiner bounced with
-  `4002 'room full'`). This serializes guesses and ensures the room is 1:1.
+- Server: word-rooms and invites cap at **2 peers max** (creator + one joiner, across both names of
+  an invite; 3rd joiner bounced with `4002 'room full'`). This serializes guesses and ensures the room
+  is 1:1.
 
 #### room method (SAS) — done
 Server allocates a 4-digit public code that names a **mesh LOBBY** (see **Room lobby** above): peers
@@ -1184,21 +1301,26 @@ nonces:
 - **Server cap / TTL / rate-limit (done — 6a, lobby cap added later)**: the 4-digit room is a
   **`managed`** room, which governs the TTL + per-IP rate-limit. The **seat cap is codeType-dependent,
   NOT the `managed` flag**: the 4-digit **room** rendezvous is a **LOBBY** up to **`maxPeers`**
-  (`FILETRANSFER_MAX_PEERS`, default **8**); the **words** AND the link/qr **token** rendezvous are
-  strictly 1:1 (`ONE_TO_ONE_MAX_PEERS = 2`) — words to serialize secret-word guessing, token because a
-  one-time link/qr has a single receiver. A joiner past the cap is bounced with **4002 `'room full'`**.
+  (`FILETRANSFER_MAX_PEERS`, default **8**); the **words**, the link/qr **token** and the **invite**
+  rendezvous are strictly 1:1 (`ONE_TO_ONE_MAX_PEERS = 2`) — words to serialize secret-word guessing,
+  token because a link/qr has a single receiver, invite because it is both. A joiner past the cap is
+  bounced with **4002 `'room full'`**.
   The room self-destructs after a short TTL **before `connected`**, freeing the code (a later join →
   **4009 `'room not found'`**; after `connected`, closing signaling does NOT drop the live P2P
   channel). The **4-digit lobby TTL is an IDLE timeout** (`ROOM_TTL_MS = 630000`, 10.5 min since the
   hush-signaling-server pin of 2026-11-29 — under it the coordinator's own 10-minute wait for the codes ends first): every JOIN
-  re-arms it, so an actively-joined lobby lives while a stale one expires. The **words AND token TTLs
-  stay armed from CREATE** (`WORD_ROOM_TTL_MS` / `TOKEN_ROOM_TTL_MS`, both 180000) and do NOT re-arm (a
-  re-arm would let an attacker keep a 1:1 room alive by rejoining). **Per-IP create/join attempts are
-  rate-limited** (`IP_RL_MAX =
-  60` / `IP_RL_WINDOW_MS = 60000`; over → **4011 `'too many attempts'`**) to slow enumeration of the
-  small 10k space; loopback is EXEMPT (behind nginx a real client always arrives via `X-Real-IP`, never
-  loopback). SAS still defeats a MITM regardless — this is abuse hygiene. See **Signaling server**
-  below; tested in hush-signaling-server `tests/room-server.test.ts`.
+  re-arms it, so an actively-joined lobby lives while a stale one expires. The **words, token and
+  invite TTLs stay armed from CREATE** (`WORD_ROOM_TTL_MS` / `TOKEN_ROOM_TTL_MS` 180 s,
+  `INVITE_ROOM_TTL_MS` 630 s) and do NOT re-arm (a re-arm would let an attacker keep a 1:1 room alive
+  by rejoining). **Per-IP attempts are rate-limited in two budgets** over one window
+  (`IP_RL_WINDOW_MS` = 60 s; over either → **4011 `'too many attempts'`**): joins by a guessable code —
+  4 digits or a word — `IP_RL_MAX` = 60, to slow enumeration of the 10 000 numbers and the 1 296
+  words; creates of any room and joins by token `IP_CREATE_RL_MAX` = 120 (since the 2026-11-29 pin;
+  one budget of 60 for everything before). Loopback is EXEMPT (behind nginx a real client always
+  arrives via `X-Real-IP`, never loopback). SAS still defeats a MITM regardless — this is abuse
+  hygiene; what the limits do NOT stop is § Risk 7. The server's own numbers and their reasons are in
+  hush-signaling-server's README; tested there in `tests/room-server.test.ts` and
+  `tests/invite-room-server.test.ts`.
 
 #### link / qr method (finalized — 5b)
 A high-entropy ONE-TIME secret in the URL fragment authenticates the channel directly — **no PAKE,
@@ -1231,8 +1353,9 @@ generate / build / parse) + the link/qr branches in `SessionController`; no new 
   mismatch (no S / wrong S / MITM with different certs) → `failed`, **no byte**. The words domain
   is unchanged — `makeConfirmation`/`verifyConfirmation` gained an optional trailing `domain` arg
   that defaults to `CPACE_CONFIRM_DOMAIN`, so the words call sites are byte-for-byte identical.
-- **Flow** (maps onto existing states, no new ones): A takes its token → `awaitingPeer` shows the link
-  (creator only; surfaced as `credential[0]`, same as words surfaces its secret words) → `peer-joined`
+- **Flow** (maps onto existing states, no new ones): A takes its token (as the invite's room, with
+  the word beside it) → the codes show the link (creator only; held in the invite slice until a guest
+  engages, then surfaced as `credential[0]`, same as words surfaces its secret words) → `peer-joined`
   → at pairing start the WebRTC **initiator is the smaller readable id** (see **Per-pairing role**;
   either side may offer, not necessarily the creator) → DTLS → key-confirmation over S → `connected`.
   (`creating`/`joining` → `pairing`[DTLS] → `confirming`[S key-confirm] → `connected`|`failed`.)
@@ -1253,8 +1376,10 @@ generate / build / parse) + the link/qr branches in `SessionController`; no new 
   the unguessable token keeps strangers OUT structurally, and the cap-2 guarantees a **single
   receiver** even if the link is forwarded (a 2nd joiner is bounced **4002 `'room full'`**; S would
   also fail key-confirmation for it — defense in depth). Its TTL is armed **from CREATE** and never
-  re-armed (`TOKEN_ROOM_TTL_MS = 180000`, the natural pre-connect wait of a 1:1 link). Replay is closed
-  by a fresh DTLS cert per session **plus** S being single-use (scrubbed after read).
+  re-armed: a link the client makes is an invite's, so its room lives 630 s (`INVITE_ROOM_TTL_MS`;
+  the client gives up at 600 s, `INVITE_TTL_MS`); a plain token room — the reconnect's, the relay
+  retry's, an older client's link — 180 s (`TOKEN_ROOM_TTL_MS`). Replay is closed by a fresh DTLS
+  cert per session **plus** S being single-use (scrubbed after read).
 - **Fragment scrub**: the joiner reads `location.hash` on page load, extracts the token + S, **scrubs
   the fragment immediately** via `history.replaceState` (before any await — see `LinkFragmentJoin`
   in `App.tsx`), and sends only the token to the server (`join`, `codeType=token`). A link opened into
@@ -1988,8 +2113,9 @@ then these always-on mechanisms keep a Max-privacy pairing direct, and a direct 
     and it belongs to the engaged peer — it is dropped when a words creator goes back to its words or
     a lobby pairing is reset). No other frame moves a failed side either (§ Signaling WS lifecycle).
   - **Where the two meet: a rendezvous derived from the failed attempt, not the old room.** A room
-    on the signaling server lives 3 minutes (words and token rooms from creation; a 4-digit room 10.5
-    minutes since its last join), and a failed direct attempt has usually spent most of that. So the retry
+    on the signaling server lives a bounded time (an invite 10.5 minutes from creation, a plain words
+    or token room 3 minutes, a 4-digit room 10.5 minutes since its last join), and a failed direct
+    attempt may have spent much of it. So the retry
     never depends on the old socket: both sides compute the same 128-bit token from the two DTLS
     fingerprints of the failed attempt (`relayRetryToken`, `src/core/relayRetry.ts`: SHA-256 under
     its own label, the fingerprints in sorted order) and take that token room, join-or-create — the
@@ -2169,10 +2295,11 @@ attestation: it refuses nothing and never changes the mode.
   Everything else — a silent server, re-gathered sockets, no host candidate to count against, no
   WebRTC — is **`unknown`**, which is benign and shown nowhere.
 - **When.** `SessionController.startNatCheck`, called from `openSignaling`: once per session, on the
-  user's action that starts a pairing (an invite, a code, Reconnect, a link opened), in Max privacy
-  only, in parallel with the rendezvous. Never on page load by itself — but the desktop home makes its
-  codes when the page opens (§ Invite — one link and one set of words for one receiver), so there the
-  check runs on load, with them, in Max privacy; a phone asks nothing until "Invite someone". Measured from the home network against
+  start of a pairing (an invite, a code, Reconnect, a link opened), in Max privacy only, in parallel
+  with the rendezvous. On a phone or a tablet that start is always the user's action, so nothing is
+  asked before "Invite someone" or an entry. On a computer the invite is made when the page is shown
+  (§ Invite — the desktop home), so there the check runs at that moment, with the codes, in Max
+  privacy (what that tells STUN: § Risk 3). Measured from the home network against
   the live servers: `direct` after 0.4–0.5 s in Chromium and Firefox. A result that arrives after its
   session ended is dropped. Reliable does not ask: its relay covers the case. The two waits of the
   coordinator (§ Invite — one link and one set of words for one receiver) do not ask each for itself:
@@ -2213,8 +2340,8 @@ attestation: it refuses nothing and never changes the mode.
   with the codes the desktop home made on load and is named on the failure screen of both sides;
   equal answers read `direct` and show nothing; a silent server reads `unknown`; Reliable asks
   nothing, and a switch to Max with the codes up asks and remakes no code); the fifth case of
-  `tests/nat/nat.spec.ts` (§ The NAT suite). Visual scenes `share-nat`, `connecting-nat`,
-  `failed-direct-nat`.
+  `tests/nat/nat.spec.ts` (§ The NAT suite). Visual scenes `invite-nat`, `invite-nat-open`,
+  `desk-home-nat`, `connecting-nat`, `failed-direct-nat`.
 
 #### Path attestation (`src/core/pathAttest.ts`) — who is actually on the wire
 Authentication answers "is this my peer?"; attestation answers **"is the traffic going to them?"**.
@@ -2447,7 +2574,10 @@ change travels live in the kit's own notes; its `README.md` is the consumer cont
   end in a stage wait for the Connecting screen; the held looks are the `sas-picker-held`,
   `touch-home-held`, `desk-home-held` and `desk-home-engaged` scenes (DEV knob
   `__HUSHSEND_SCREEN_HOLD_MS__`).
-- **Screen set (the decisions taken with the owner — do not relitigate):** base width 375, breakpoints
+- **Screen set (the decisions taken with the owner — do not relitigate; the owner himself reopened
+  the home and the code screens on 2026-11-27 … 2026-11-30 — the method choice, Share, the words and
+  scan screens and the home of 2026-09-26 are gone, replaced by what follows; § Decisions, the new
+  home):** base width 375, breakpoints
   680 (top bar 56 → 64, gutter 20 → 34) and 1440 (gutter 72). No "Waiting for your peer…" copy
   anywhere, waiting is implied — the one line a waiting screen can gain is the network check's
   warning (§ Network check). Home on a phone or a tablet (since 2026-11-29): h1, the Max
@@ -2592,6 +2722,13 @@ the picture, and swaps the new build in with a rename: the
 previous one stays as `dist.old` until the smoke check passes, so a rollback is
 `mv dist dist.bad && mv dist.old dist`.
 
+The script pulls whatever branch the build clone has checked out (`git pull --ff-only`, no branch
+named), so the live site follows that branch: on 2026-11-30 it is `main`. Deploying another branch
+means switching the clone to it first (`git -C /opt/hushsend fetch origin <branch> && git -C
+/opt/hushsend switch <branch>`, which tracks `origin/<branch>`), and back to `main` to return — a
+branch build is not attested (§ Verifying what you were served). The signaling server's checkout
+works the same way (its own deploy script, `bash /var/www/hush-signaling-server/deploy/deploy.sh`); a client that needs a newer server goes out after it.
+
 ---
 
 ### Build the SPA (with production env)
@@ -2699,8 +2836,9 @@ Use [`nginx.conf.example`](deploy/nginx.conf.example) → `/etc/nginx/sites-avai
 2. **SPA:** load `https://hushsend.frelikh.dev` over HTTPS; it renders; HTTP redirects to HTTPS.
 3. **WS:** open it in two browsers — DevTools → Network → WS shows a `101 Switching Protocols` to
    `/ws` and `welcome` frames.
-4. **Transfer (Max-privacy / direct):** create on one browser, join on the other, complete the SAS,
-   send a file. This exercises STUN + direct P2P (no relay).
+4. **Transfer (Max-privacy / direct):** make codes on one browser (a computer's home has them when
+   it opens; a phone: "Invite someone"), join on the other by the room number, complete the SAS, send
+   a file; once more by the link and by the words. This exercises STUN + direct P2P (no relay).
 5. **Reliable / relay:** flip the toggle to Reliable. The client fetches creds (`turn-request` →
    `turn-credentials`) and adds the TURN iceServer.
    > **GOTCHA — a relay path can't be proven on one network.** Two peers on the *same* LAN connect
@@ -2743,9 +2881,11 @@ Use [`nginx.conf.example`](deploy/nginx.conf.example) → `/etc/nginx/sites-avai
 
 ### Deploy notes
 
-- **Shared-NAT / office / mobile networks:** clients behind one public IP divide `IP_RL_MAX` per
-  window and can hit a spurious `4011 too many attempts`. The knob is in the signaling `.env`
-  (hush-signaling-server); § Pre-launch review has the open question.
+- **Shared-NAT / office / mobile networks:** clients behind one public IP divide the per-IP budgets
+  (joins, creates, sockets — § Reference numbers) and can hit a spurious `4011 too many attempts` or
+  `4006`; on the new home a computer's codes then read as refused. The knobs are in the signaling
+  `.env` (hush-signaling-server, whose runbook also says which explicit values must go before the
+  invite update); § Pre-launch review has the open question.
 - **Second app (hushclip):** the same signaling server serves it (distinguished by `?app=`); add an
   analogous nginx site (own cert + `dist/`, same `/ws` proxy) when its frontend exists — see the
   footer of `nginx.conf.example`.
@@ -2775,6 +2915,14 @@ progress.
 > reconnect (E3/E4 changed meaning, E7 added). If you are reading this after further changes, check
 > `git log --oneline -- src/` against the date above before trusting the coverage: a device pass that
 > silently skips a new feature is worse than one that has not run.
+>
+> **The new home (branch `home-v2`, 2026-11-29/30) rewrote how every code is made and entered.** The
+> procedures below were rewritten for it on 2026-11-30 — a computer shows its codes on the home as soon
+> as the page opens, a phone shows them after "Invite someone"; the joining side enters a code, a link,
+> the words or a scan on its own home, in place. Their ticks and annotations are the results of the
+> runs on the OLD screens (a method choice, then Share, the words or the room on screens of their own)
+> and were not re-run; the cases the new home adds are § Phase G. A tick there is only worth a run on
+> the deployed new home.
 
 ### Before you start
 
@@ -2927,15 +3075,27 @@ Last run 2026-10-13 against the bundle fetched over HTTPS from the live host (`i
   at once and the eleventh is refused (486). Since the same day the signaling
   server mints a unique username per credential (`<expiry>:<id>`), so `user-quota=2` counts per
   credential; before, the username was the bare expiry second and the quota was a per-second bucket.
-- Words: **4 secret words** + 1 rendezvous word (~41 bits of secret), **≤10 pairing attempts**;
-  the words room TTL runs **from create** and is never re-armed (`WORD_ROOM_TTL_MS`, 180 s).
-- Lobby: 4-digit code, up to **8 peers** (`FILETRANSFER_MAX_PEERS`); words/link/QR rendezvous are
+- Words: **4 secret words** + 1 rendezvous word (~41 bits of secret), **≤10 pairing attempts** per
+  invite, one counter for the link and the words (`MAX_PAIRING_ATTEMPTS`).
+- Codes (branch `home-v2`): one invite (link, QR, words) + one 4-digit room per generation, valid
+  **600 s** from the start of the generation (`INVITE_TTL_MS`, `src/core/invite/InviteCoordinator.ts`),
+  never refreshed, no time shown; then "These codes expired". The server keeps the rooms a little
+  longer: `INVITE_ROOM_TTL_MS` **630 s from create**, never re-armed; the 4-digit room
+  `ROOM_TTL_MS` **630 s idle**, re-armed on each join. A plain words or token room (the reconnect, the
+  relay retry, an older client): **180 s from create** (`WORD_ROOM_TTL_MS` / `TOKEN_ROOM_TTL_MS`).
+  Expiry → 4010 close, a later join → 4009 `room not found`.
+- Lobby: 4-digit code, up to **8 peers** (`FILETRANSFER_MAX_PEERS`); words/link/QR/invite rendezvous are
   strictly **1:1** (a second joiner is bounced with 4002).
-- Room TTL: idle timeout, **re-armed on each join**; words/token TTL runs from create. Expiry → 4010
-  close, a later join → 4009 `room not found`.
-- Per-IP rate limit **60 create/join per minute** → 4011 `too many attempts`. Several test devices
-  behind one public IP share that bucket — a spurious 4011 during a heavy session is the limiter, not
-  a bug. Wait a minute.
+- Per-IP limits on the server (defaults of the 2026-11-29 pin; the netcup `.env` may override them —
+  hush-signaling-server's `deploy/DEPLOY.md`): joins by 4 digits or a word **60 a minute**
+  (`IP_RL_MAX`), creates and joins by token **120 a minute** (`IP_CREATE_RL_MAX`) → 4011 `too many
+  attempts`; **64 live sockets** (`MAX_CONNS_PER_IP`) → 4006. An open desktop tab holds 2 sockets and
+  spends 2 creates when it opens. Several test devices behind one public IP share all of it — a
+  spurious 4011 or "Try again" during a heavy session is the limiter, not a bug. Wait a minute.
+  Server-wide: `MAX_ROOMS` 10 000, `MAX_CONNS_TOTAL` 5 000, 1 296 words for every invite and words room.
+- The home: which one is read at load from `(pointer: coarse)`; the desktop home is two columns from
+  **960 px**, folded below, the join buttons stacked below **480 px**. An entry holds its screen
+  **400 ms** (`HOLD_MS`) before the Connecting screen.
 - Transfer history is **session-only** (in-memory, max 12, gone on reload).
 
 #### Device inventory (fill in)
@@ -3031,15 +3191,16 @@ at a real phone screen (B6).
 
 Both peers on the home Wi-Fi, default **Max-privacy**. Baseline: if these fail, nothing below matters.
 
-- [x] **A1 · link** *(AND-1 half ✅ 2026-10-02 — Pixel 5 Chrome ×3; IPH half ✅ 2026-10-03 — iPhone 15 Safari, 2.0 / 1.7 s, host↔host)* — MBP-A (Chrome) creates a one-time link → send it to IPH (Safari) out of band →
-      IPH opens it. Expected: auto-join, pairing, `connected` with **no SAS screen** (link/QR
+- [x] **A1 · link** *(AND-1 half ✅ 2026-10-02 — Pixel 5 Chrome ×3; IPH half ✅ 2026-10-03 — iPhone 15 Safari, 2.0 / 1.7 s, host↔host)* — MBP-A (Chrome) opens the site: the home shows its codes → send the link to IPH
+      (Safari) out of band → IPH opens it. Expected: auto-join, pairing, `connected` with **no SAS screen** (link/QR
       authenticate over the link secret), URL fragment scrubbed from the address bar.
-- [x] **A2 · QR** *(AND-1 half ✅ 2026-10-02 on the fixed live build `9bdda44` — the Pixel 5 decoded the QR off the Mac's screen and connected in 8.5 s; before the fix the scanner was dead on every engine, [the 2026-10-02 run log](docs/test-runs/2026-10-02.md). IPH ✅ 2026-10-03: the iPhone's camera read the QR off the Mac's screen, connected in 29 s)* — MBP-A shows the QR, IPH scans it with the in-app scanner. Expected: same as A1.
+- [x] **A2 · QR** *(AND-1 half ✅ 2026-10-02 on the fixed live build `9bdda44` — the Pixel 5 decoded the QR off the Mac's screen and connected in 8.5 s; before the fix the scanner was dead on every engine, [the 2026-10-02 run log](docs/test-runs/2026-10-02.md). IPH ✅ 2026-10-03: the iPhone's camera read the QR off the Mac's screen, connected in 29 s)* — MBP-A's home shows the QR, IPH taps "Scan a QR code" on its home and scans it. Expected: same as A1.
       Note which decoder ran (§ B3).
-- [x] **A3 · words** *(AND-1 half ✅ 2026-10-02; IPH ✅ 2026-10-03)* — MBP-A creates, IPH enters the rendezvous + the 4 secret words. Expected: `connected`
-      after CPace + key confirmation, no SAS screen.
-- [x] **A4 · room / SAS** *(AND-1 half ✅ 2026-10-02, 8 rooms, reader 5× creator / 3× phone; IPH ✅ 2026-10-03, 2 rooms, roles both ways)* — MBP-A creates a 4-digit room, IPH joins → both land in the **lobby**, MBP-A
-      presses Connect on the IPH row. Expected: **SAS screen is asymmetric** — one side shows its
+- [x] **A3 · words** *(AND-1 half ✅ 2026-10-02; IPH ✅ 2026-10-03)* — MBP-A's home shows five words; IPH taps "Enter code words" and enters them (the
+      join starts by itself on the fifth). Expected: `connected` after CPace + key confirmation, no SAS
+      screen.
+- [x] **A4 · room / SAS** *(AND-1 half ✅ 2026-10-02, 8 rooms, reader 5× creator / 3× phone; IPH ✅ 2026-10-03, 2 rooms, roles both ways)* — IPH types the 4-digit room number MBP-A's home shows → both land in the
+      **lobby** (MBP-A's link, QR and words go), MBP-A presses Connect on the IPH row. Expected: **SAS screen is asymmetric** — one side shows its
       phrase (reader), the other picks blind among 3 (real + 2 decoys). **Which side reads is not
       predictable and must not be** (changed 2026-09-12): it is derived from the SAS material, not
       from the creator and no longer from the id order, precisely so the untrusted server cannot make
@@ -3282,8 +3443,9 @@ IPH (or AND-1) on **LTE with Wi-Fi off**, MacBook on the home Wi-Fi.
 - [x] **C7 · the network check on a symmetric NAT — NEW 2026-11-22** *(PASS 2026-11-23: an iPhone, Safari, on Epic cellular and on the home Wi-Fi, all five steps as written by the owner's report — [the 2026-11-23 run](docs/test-runs/2026-11-23.md))* — The check
       (§ Network check) was built against two local STUN servers that imitate a symmetric NAT; a real
       one is the carrier measured that day. On the live build, phone on **cellular with Wi-Fi off**,
-      **Max privacy**: (1) Invite someone → Link or QR code. Expected within a second or two, under
-      "Share this link": **"Max privacy will very likely not reach a device on another network from
+      **Max privacy**: (1) Invite someone (the Invite screen; on the 2026-11-23 run: → Link or QR code).
+      Expected within a second or two, under the title (then: under "Share this link"; since
+      2026-11-29 a short line whose "i" opens the full text): **"Max privacy will very likely not reach a device on another network from
       here…"**. (2) Open that link on the Mac (home Wi-Fi, Max privacy): the Mac shows NO warning while
       it connects; both sides end on "Couldn't connect directly", and the phone's screen names its
       network as the reason ("…a different address for every destination…"), the Mac's does not.
@@ -3294,10 +3456,11 @@ IPH (or AND-1) on **LTE with Wi-Fi off**, MacBook on the home Wi-Fi.
       of the phone: record it with a screenshot. (4) Phone on cellular as the
       JOINER (scan the Mac's QR): the warning appears under "Agreeing on keys…" — on iOS Safari it may
       be missing there (§ Network check, Limits); record which. (5) Switch the phone to Reliable and
-      make a link: no warning. Record phone, browser and carrier, and for any step that disagrees a
+      make an invite: no warning. Record phone, browser and carrier, and for any step that disagrees a
       screenshot. A network with IPv6 adds "It can still work if your peer's network has IPv6…".
 - [x] **C8 · "Retry with relay" across real networks — NEW 2026-11-22** *(PASS 2026-11-23: the same iPhone on Epic cellular ↔ the Mac on the home Wi-Fi, all five steps as written by the owner's report — [the 2026-11-23 run](docs/test-runs/2026-11-23.md); steps 2–3 describe the retry as it was until that day, a NEW invite — it has continued the same pairing since, case C9)* — Phone on **cellular**, Mac on
-      the home Wi-Fi, both **Max privacy**. (1) Mac: Invite someone → Link or QR code; phone: scan it.
+      the home Wi-Fi, both **Max privacy**. (1) Mac: the codes on its home (then: Invite someone → Link
+      or QR code); phone: scan the QR.
       Both end on "Couldn't connect directly" with "Retry with relay". (2) Tap it on the Mac: a NEW QR
       code. Tap it on the phone: the home screen, **Reliable** selected. (3) Scan the new code:
       connected, and the transfer screen shows the row "relayed through the server"; send a file.
@@ -3309,8 +3472,8 @@ IPH (or AND-1) on **LTE with Wi-Fi off**, MacBook on the home Wi-Fi.
       changed (§ Max-privacy strict model, the one edge).
 - [x] **C9 · "Retry with relay" continues the same pairing — NEW 2026-11-23** *(PASS 2026-11-23 by the owner's report: an iPhone, Safari, on Epic cellular ↔ the Mac on the home Wi-Fi, steps 1–5 as written; steps 6–8 were offered as optional and the report does not say whether they were run — [the 2026-11-23 run](docs/test-runs/2026-11-23.md))* (it replaces what C8
       tested: since that day the retry needs no second scan). iPhone on **cellular with Wi-Fi off**,
-      Mac on the home Wi-Fi, both **Max privacy**. (1) Mac: Invite someone → Link or QR code; iPhone:
-      scan it. Both end on "Couldn't connect directly"; the text under it says "Retry with relay
+      Mac on the home Wi-Fi, both **Max privacy**. (1) Mac: the codes on its home (on the 2026-11-23
+      run: Invite someone → Link or QR code); iPhone: "Scan a QR code" on its home, scan it. Both end on "Couldn't connect directly"; the text under it says "Retry with relay
       continues this pairing in Reliable … Both of you have to tap it". (2) Tap "Retry with relay" on
       the **Mac**: "Waiting for your peer", no QR code. The iPhone's failure screen now also says
       "Your peer has tapped it and is waiting for you" — and nothing else on it has changed. (3) Tap
@@ -3319,24 +3482,26 @@ IPH (or AND-1) on **LTE with Wi-Fi off**, MacBook on the home Wi-Fi.
       both: Max privacy is selected again. (5) Repeat with the taps in the other order (iPhone first).
       (6) **One tap only**: fail again, tap on the Mac, leave the iPhone alone: after two
       minutes the Mac reads "Your peer did not join the retry" with "Start over", which makes a new QR
-      code; the iPhone still shows its failure screen. (7) **Slow hands**: fail again and wait four
-      minutes before either tap, so that the first room has expired on the server; then tap on both —
+      code; the iPhone still shows its failure screen. (7) **Slow hands**: fail again and wait until the
+      first room has expired on the server before either tap (eleven minutes for an invite; four for the
+      link room of the 2026-11-23 run); then tap on both —
       it must still connect. (8) **The mixed pair**: Mac in **Reliable**, iPhone in Max privacy, a new
       QR code. The iPhone ends on "Couldn't connect directly", the Mac on "Couldn't connect" with "…ask
       them to tap “Retry with relay”, then tap Try again here". Tap "Retry with relay" on the iPhone,
       "Try again" on the Mac: connected, relayed. Record the times from the second tap to the transfer
       screen, and for any step that disagrees a screenshot of both screens.
 - [x] **C10 · the same for a 4-digit room and for words — NEW 2026-11-23** *(PASS 2026-11-23 by the owner's report: room, words and reconnect, once each; the two slow variants were not asked for — [the 2026-11-23 run](docs/test-runs/2026-11-23.md))* — iPhone on cellular, Mac
-      on the home Wi-Fi, both Max privacy. (1) **Room**: Mac creates a room, the iPhone enters the four
-      digits, one side picks the other. Both end on "Couldn't connect directly". Tap "Retry with
+      on the home Wi-Fi, both Max privacy. (1) **Room**: the iPhone enters the four digits the Mac's
+      home shows (then: the Mac created a room), one side picks the other. Both end on "Couldn't connect directly". Tap "Retry with
       relay" on both: no code is asked for and nobody is picked again — the three-word comparison
       appears; read, pick, confirm on both; connected, "relayed through the server". Once more with
       a slow comparison: tap on the Mac, wait a minute and a half, tap on the iPhone, and let the
       three words stand for another two minutes before confirming — it must still connect (the retry
       room has expired on the server by then). (2) **Words**:
-      Mac creates words, the iPhone enters them; after the failure tap "Retry with relay" on both:
-      connected without the words being entered again. Once more with slow hands: wait until four
-      minutes have passed since the words were made, then tap on both — it must still connect. (3) **Reconnect**: with the two devices paired
+      the iPhone enters the words the Mac's home shows (then: the Mac created words); after the failure
+      tap "Retry with relay" on both: connected without the words being entered again. Once more with
+      slow hands: wait until the words' room has expired on the server (eleven minutes for an invite;
+      four for the words room of the 2026-11-23 run), then tap on both — it must still connect. (3) **Reconnect**: with the two devices paired
       (after step 1 or 2), go home on both, tap Reconnect on each other's row in Max privacy; after
       the failure tap "Retry with relay" on both: connected, no code.
 - [x] **C5 · mobile-to-mobile** *(DROPPED by the owner 2026-10-03: both handsets have each been paired with the Mac across networks — Max fails closed, Reliable relays — and a phone↔phone pair would add only a second carrier NAT on the same relay)* — IPH (LTE) ↔ AND-1 (different LTE / other Wi-Fi), Reliable. The
@@ -3421,13 +3586,15 @@ IPH (or AND-1) on **LTE with Wi-Fi off**, MacBook on the home Wi-Fi.
 - [x] **F4 · large transfer** *(DROPPED by the owner 2026-10-03: no second computer; the 2 GB-class transfers ran Mac↔phone instead — B10, [the 2026-10-03 run log](docs/test-runs/2026-10-03.md))* — ≈2 GB MBP-A Chrome → MBP-B Chrome (the receiver streams straight into
       Downloads, no dialog — since 2026-09-28). Expected: it completes, memory stays flat, and the
       signaling socket is long gone by then (A6).
-- [x] **F5 · code expiry** — create a words session and leave it untouched past its TTL, then try to
-      join. Expected: the code is freed — the waiting side is closed out (4010) and a later join gets
-      `room not found` (4009), with a readable message rather than a raw code.
+- [x] **F5 · code expiry** — leave a page's codes untouched past their time (10 minutes since the
+      2026-11-30 home; 3 minutes for the words session the case was run with), then try to join with
+      the old words. Expected: the code is freed — the waiting side says so ("These codes expired" with
+      "New codes" on the new home) and a later join gets `room not found` (4009), with a readable
+      message rather than a raw code.
 - [x] **F6 · history is session-only** — after a few transfers, reload the page. Expected: the transfer
       history is **empty** (in-memory only); `localStorage` holds only lang/theme/privacy prefs.
 - [x] **F7 · second joiner on a 1:1 method** — forward the same link/QR to a second device. Expected:
-      the one-time link reaches exactly one receiver. Which refusal the second joiner sees depends on
+      the invite reaches exactly one receiver (by the link, the QR or the words alike). Which refusal the second joiner sees depends on
       timing: after the first pair connects, both sockets close and the token room is gone, so the
       second joiner gets the dead-link failure ("the link has expired or was already used") at once;
       the 4002 "room full" bounce is reachable only while the first two are still pairing.
@@ -3443,6 +3610,48 @@ IPH (or AND-1) on **LTE with Wi-Fi off**, MacBook on the home Wi-Fi.
       SAS nonce reveal now waits for the DTLS fingerprints to be pinned, so the handshake has more
       serialised steps than before. Expected: still connects well inside 120 s. If a real phone on a
       real network gets anywhere near the deadline, the deadline is wrong, not the network.
+
+### Phase G — the new home (branch `home-v2`, added 2026-11-30) · T1 for the desktop, T2/T3 on the handsets
+
+Not run on any device yet (§ Verified on real devices). The headless counterparts are
+`tests/e2e/home.spec.ts`, `tests/e2e/invite.spec.ts` and `tests/e2e/desktop.spec.ts`; what only a
+device answers is G7–G9. Every case on the deployed new home, Max privacy unless it says otherwise.
+
+- [ ] **G1 · one invite, two ways in** — MBP-A opens the site: the home shows the QR, the link, five
+      words and a room number with no tap. IPH opens the link; at the same time AND-1 enters the five
+      words. Expected: exactly one of them connects (`connected`, no SAS); the other ends on a
+      failure screen — the room full, not found, or the link used — never on a second channel. Repeat with the words first.
+      DevTools → WS on MBP-A: two creates at load (`codeType=invite`, and the room), nothing else.
+- [ ] **G2 · the codes expire** — leave MBP-A's home and IPH's Invite screen untouched for 10
+      minutes. Expected: no countdown anywhere; then "These codes expired" with "New codes"; the old
+      link fails at once as expired, the old words and the old room number as not found; "New codes"
+      makes a different set.
+- [ ] **G3 · Back on Invite (a phone)** — IPH: Invite someone → Back; Invite someone again. Expected:
+      the second set differs, the first link is dead. Then let a set expire and tap Back on the
+      expired block: the home, with nothing left to come back to.
+- [ ] **G4 · after a session that connected, on a computer** — pair MBP-A with IPH by any code, send a
+      file, close the channel on MBP-A. Expected: MBP-A's home shows "Get new codes to invite a device."
+      with "New codes" and NO codes; DevTools → WS shows no socket until the tap. After a failed or
+      cancelled attempt instead, the codes come back by themselves.
+- [ ] **G5 · a background tab** — on MBP-A open the site in a new background tab (Cmd-click) and
+      wait a minute before looking at it. Expected: no socket from that tab until it is shown (DevTools
+      → WS, or the server's per-IP count); shown, it makes its codes at once.
+- [ ] **G6 · a stranger with the public word** — MBP-A's codes up; AND-1 enters MBP-A's FIRST word
+      with four wrong secret words. Expected: AND-1 fails; MBP-A shows "1 failed attempt" and the SAME
+      codes; IPH then gets in with the right words. Then in Max privacy with a stranger whose direct
+      path fails (AND-1 behind the VPN Wi-Fi, IPH absent): record what MBP-A ends on — § Risk 7
+      expects the direct failure, ending the invite.
+- [ ] **G7 · the QR in the dark theme, by camera** — the quiet zone is the white tile around the code
+      (about two modules). Scan MBP-A's QR in the dark theme with IPH and with AND-1, at arm's length
+      and close. Expected: it reads as fast as in the light theme.
+- [ ] **G8 · which home a device gets** — IPH, AND-1, a desktop Safari: the touch home ("Invite
+      someone") on the phones, the desktop home on the Mac. An iPad with a trackpad attached at load,
+      if one can be had: record which home it gets (`(pointer: coarse)` decides, once).
+- [ ] **G9 · the join block on a phone** — on IPH: the room code joins by Join; Paste in the link
+      field (Safari asks its own "Paste" confirmation — record it) joins at once with a valid link and
+      names an invalid one in the line under the field, Paste turning into Clear; "Enter code words"
+      and "Scan a QR code" open in place and close each other; no message moves the layout. Both themes,
+      and at 200 % text size: record where a long word breaks.
 
 ---
 
@@ -3470,10 +3679,15 @@ delivery (§ The road to "yes"); path attestation and the STUN operator (§ Secu
   A total cap (`bps-capacity`, 20 MB/s = ten allocations at 2 MB/s), two allocations per credential and
   a per-IP mint limit landed 2026-11-22 (the Capacity section of hush-signaling-server's runbook). Left: widen the
   range (the owner: not now) and monitoring of allocations and relay traffic.
-- Rate limits vs carrier NAT — to think through: `IP_RL_MAX` (60 create/join per minute per IP) and the
-  per-IP connection cap hit many mobile users behind one carrier IP; IPv6 is not grouped by /64. What
-  the limit protects is JOIN-scanning of the 4-digit rooms and the word rendezvous (10 000 codes /
-  1 296 words); a token join (link, QR, reconnect) cannot be enumerated.
+- Rate limits vs carrier NAT — to think through, with the numbers of the 2026-11-29 server pin (§ Reference
+  numbers): two budgets per address — 60 joins a minute by a guessable code (`IP_RL_MAX`), 120 creates
+  and token joins (`IP_CREATE_RL_MAX`) — and 64 live sockets (`MAX_CONNS_PER_IP`). Many mobile users
+  behind one carrier IP share all three, and on `home-v2` every open desktop tab holds two sockets and
+  spends two creates when it opens: 32 open desktop tabs fill the socket cap of one address, and the
+  codes of the next read as refused ("Try again"), while its join block still works. IPv6 is not
+  grouped by /64 (an address per device escapes the limits). What the join budget protects is
+  scanning of the 4-digit rooms and the public words (10 000 / 1 296); a token join cannot be
+  enumerated. What enumeration within the limits still does: § Risk 7.
 - A large SEND from a phone: 2–4 GB from the iPhone, picked from Files AND from Photos (compare size
   and hash with the original — the Photos picker may hand over a prepared copy of a video), and from
   Android. The windowed reader was measured on Safari on the Mac only.
@@ -3486,8 +3700,6 @@ delivery (§ The road to "yes"); path attestation and the STUN operator (§ Secu
   rule: a PRIVATE selected remote address that the peer did not attest (WebKit hides its private
   addresses behind mDNS) → `unknown`, not `mismatch`; a remote server cannot sit at a private address.
 - Transfer screen: speed and time left, in whole minutes, "less than a minute" at the end.
-- QR scanner: an e2e through Chromium's fake camera (y4m). (The scanner that throws on every frame no
-  longer looks alive since 2026-11-29 — § QR.)
 - Units: the RAM cap is 200 MB = 200 000 000 bytes, and sizes are shown in decimal MB / GB (today MiB
   values carry an "MB" label: the cap was 209 715 200 B, a 250 000 000 B file read "238 MB").
 - `/.well-known/security.txt` — the owner fills it in before the release (today that path is answered
@@ -3496,6 +3708,46 @@ delivery (§ The road to "yes"); path attestation and the STUN operator (§ Secu
 **Ideas to think about (owner, 2026-10-03; not planned):** resume after a drop (look at what the code
 allows — the receiver already writes to site storage), a persistent QR / link "inbox" without storage, a
 "no traces" source mode, folders, a personal AirDrop between one's own devices.
+
+### The new home — open (branch `home-v2`, 2026-11-30)
+
+What the rework of 2026-11-27 … 2026-11-30 left open
+([history](docs/history/home-v2.md); the decisions: § Decisions, the new home).
+
+- **Real devices.** The new home has been on none (§ Phase G): iPhone / Safari, Android / Chrome,
+  Safari on a Mac. In particular the QR's quiet zone — the white tile, about two modules — in the dark
+  theme, read by a camera (G7); what an iPad with a trackpad answers to `(pointer: coarse)` (G8);
+  Paste on iOS, where Safari asks its own confirmation (G9).
+- **The failure screens' copy was not revisited for the new flow.** It still speaks of separate words,
+  links and rooms and of "starting a new" one: `waitWordsTitle` / `waitWordsDesc`, `waitLinkTitle` /
+  `waitLinkDesc`, `waitRoomTitle` / `waitRoomDesc`, `exLinkDesc`, `exWordsDesc`, `exDesc`,
+  `relayWaitFallback`, `retryNoShowDesc`, `serverLostDesc`, `newWords` (`src/ui/i18n.ts`).
+- **A create the server refused reads as a lost network.** When the server refuses the codes (its create
+  limit behind a shared address, no free word, 4005 / 4011 / 1013…) the block says "Lost the connection
+  to the server… Check your internet connection" — it needs a text of its own (the state is already told
+  apart: `invite.lostBy` = `server`).
+- **Invite at 200 % text size**: a long word breaks inside the word ("bathrobe" across two lines in the
+  two columns at 375 — [2026-11-30 run](docs/test-runs/2026-11-30.md)).
+- **Firefox: a guest by the link whose owner closed the tab** sometimes reads "Couldn't connect
+  directly" instead of "Couldn't connect" — Firefox's ICE sees the closed tab before the server closes
+  the room; the e2e case is skipped on Firefox with that reason.
+- **Cancel of one's own entry** exists only during the 400 ms hold on the home; the Connecting screen
+  that follows has none. It has one only for an attempt a guest started through the codes
+  (`connecting-cancel-btn`).
+- **The `qr` method passes no e2e**: the scanner's cases stub the camera; the join after a scan is the
+  link path. An e2e through Chromium's fake camera (y4m) would cover the decode as well.
+- **`resetIdentity` that never finishes**: "Forget pinned devices" makes no codes until the keystore is
+  wiped (`invite.identityReset`); a wipe blocked by another tab holding the database leaves the desktop
+  home with no codes until a reload.
+- **Several tabs of the page** — each makes its own codes on a computer and holds its own sockets; not
+  designed for (deferred by the owner, § Decisions).
+- **A stranger in the room ends the invite.** Somebody entering the 4-digit room of a page whose
+  invite is waiting closes the invite and puts the page in the lobby (§ Risk 7) — one correct guess
+  of 10 000 takes the link, the QR and the words away. To think through with the owner.
+- **Server side** (to be done in hush-signaling-server; its README's Backlog is the record): a per-IP
+  cap on rooms holding a word; IPv6 grouped by /64; a free word chosen when the random draw misses;
+  monitoring how many words are taken; a kicked client that does not answer the close holds its
+  connection slot until the heartbeat (~30 s); no test of word exhaustion (4005).
 
 ### Security — open
 
@@ -3584,6 +3836,43 @@ allows — the receiver already writes to site storage), a persistent QR / link 
 The calls that settle a question — mostly the owner's — with their date. A decision stays here until it is
 reversed; reversing one means editing its entry (with the new date), not adding a contradicting one
 elsewhere. Open questions waiting for a decision are in [Backlog](#backlog--open-work-only).
+
+### Owner's decisions on the new home, 2026-11-27 … 2026-11-30
+
+Taken while the home was reworked on branch `home-v2` (what was built: § Invite — one link and one
+set of words for one receiver, § UI; the record: [home-v2.md](docs/history/home-v2.md)). They
+reverse the screen set of 2026-09-26, which was marked in § UI, "do not relitigate": the owner reopened
+it himself.
+
+- **One screen, no sections.** Everything to join and everything to invite is on the home (a phone:
+  the home and the Invite screen); no method choice, no Share, words or scan screens of their own.
+- **Two behaviours, by device, decided once.** A phone or a tablet makes codes on a tap ("Invite
+  someone"); a computer makes them when the page opens. The kind is read from `(pointer: coarse)`
+  once, when the page loads, and never changes.
+- **The link, the QR and the words are one invite** (one 1:1 room, two names); **the 4-digit room is
+  separate** and lives until a connection succeeds through either.
+- **Codes live 10 minutes, are never refreshed, and no time is shown**; then "These codes expired"
+  with "New codes".
+- **Separate inputs, not one field**: the room code, the link, the words, the scanner — in that order;
+  the words with no Connect button (the join starts by itself on the fifth word); Paste inside the link
+  field.
+- **Messages sit in reserved places** and never move the layout. The network warning is a short line
+  with an "i" that opens the full text in an inverted popover. Reconnect appears only when there are
+  paired devices. The titles are "Invite" and "Join".
+- **After a session that connected, a computer makes codes only on "New codes"** — so the server does
+  not learn when the session ended.
+- **One attempt counter** for the link and the words. **Only the link path ends an invite as
+  compromised** (2026-11-29/30: the signal of an attack stays what it was before the invite); on the
+  word path every failure is a counted attempt.
+- **Accepted risks** (§ Risk 7): the server sees every opening of the page on a computer — "the site
+  is not a marker yet"; the QR stays visible on the screen; enumeration of the short codes and
+  exhaustion of the words — "while there are few users".
+- **Several tabs of one page: deferred.**
+- **The limits and TTLs** of the 2026-11-29 server pin: the invite room 630 s from create, the 4-digit
+  room 630 s idle, the client's codes 600 s; 64 sockets and 120 creates a minute per address, 60 joins
+  by a guessable code (§ Reference numbers).
+- **Branch `home-v2` goes to the live site; `main` stays as it is until the owner says otherwise.**
+  On 2026-11-30 the live site still serves `main` (§ Status).
 
 ### Owner's decisions at the pre-launch review, 2026-10-03
 

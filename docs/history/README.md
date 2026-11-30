@@ -15,5 +15,6 @@ their links now open the README section each was merged into.
 | [ux-fixes.md](ux-fixes.md) | the UX bugs found in the manual and real-device passes, and their fixes |
 | [security-audits.md](security-audits.md) | the internal security audit passes and what each found |
 | [pre-launch.md](pre-launch.md) | what came out of the 2026-10-03 pre-launch review, as it lands |
+| [home-v2.md](home-v2.md) | the new home of 2026-11-27 … 2026-11-30: one invite with the room beside it, the desktop home, what the reviews found |
 
 The real-device test runs are a separate record: [docs/test-runs/](../test-runs/README.md).

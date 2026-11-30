@@ -8,7 +8,7 @@ import { codesView, createLink, fragmentOf, joinByLinkField, setClipboard } from
  * Step-5b "link" / "qr" methods, end to end through two Chromium tabs:
  *   - A's codes (the home made them on load — this is a computer; a phone taps "Invite someone") → the
  *     invite (README § Invite) is made under a PUBLIC high-entropy 128-bit TOKEN (unguessable, NOT
- *     the 4-digit room) and A's codes show a one-time link
+ *     the 4-digit room) and A's codes show the link
  *     `<origin>/#<token>.<S>` (S = high-entropy CSPRNG secret in the fragment) and its QR.
  *   - B OPENS the link → the page-load handler reads the fragment, SCRUBS it from the URL, and joins
  *     with only the token; S stays local. WebRTC brings up the DataChannel, then a channel-bound
