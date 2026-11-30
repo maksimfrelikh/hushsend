@@ -6,6 +6,7 @@ import {
   joinByLinkField,
   joinSasRoom,
   lobbyConnect,
+  codesView,
   openInvite,
   pickWords,
   readInvite,
@@ -176,7 +177,7 @@ test('link · the joiner\'s description with a second fingerprint: the inviter e
   await late.goto(`${BASE}/${link.slice(link.indexOf('#'))}`);
   await expect(late.getByTestId('status')).toHaveText('failed', { timeout: 30_000 });
   await inviter.getByTestId('start-over-btn').click();
-  await expect(inviter.getByTestId('invite')).toBeVisible();
+  await expect(await codesView(inviter)).toBeVisible();
   await expect(inviter.getByTestId('link-url')).not.toHaveText(link, { timeout: 30_000 });
 });
 

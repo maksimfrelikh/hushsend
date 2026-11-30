@@ -1017,6 +1017,153 @@
   visibility: hidden;
 }
 
+/* ---------- The desktop home (README § UI) ---------- */
+/* Two columns of 520 with 112 between them at 1440 (HomeV2Desktop: 1152 of content), narrower with 64
+   between them from 960 (HomeV2Desktop1024); below 960 one column — 520, and from 680 the Invite
+   tablet's 700, since the codes there take its layout. The gutter stays the kit's --gut throughout. */
+.hs-main:has(.hs-home) {
+  --hs-home-gap: 64px;
+}
+@media (min-width: 680px) {
+  .hs-main:has(.hs-home) {
+    --maxw: calc(700px + 2 * var(--gut));
+  }
+}
+@media (min-width: 960px) {
+  .hs-main:has(.hs-home) {
+    --maxw: calc(1152px + 2 * var(--gut));
+    padding-top: 24px;
+  }
+}
+@media (min-width: 1200px) {
+  .hs-main:has(.hs-home) {
+    --hs-home-gap: 112px;
+    padding-top: 40px;
+  }
+}
+.hs-home__gap {
+  height: 40px;
+}
+.hs-home__cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: var(--hs-home-gap);
+  align-items: start;
+}
+@media (min-width: 960px) {
+  .hs-home__head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: var(--hs-home-gap);
+    align-items: center;
+  }
+  .hs-home__head .hs-mode {
+    align-items: center;
+  }
+  .hs-home__gap {
+    height: 28px;
+  }
+}
+@media (min-width: 1200px) {
+  .hs-home__gap {
+    height: 40px;
+  }
+}
+/* the codes: the QR beside the words, which take the width of the longest word of the list (ten
+   letters) so the QR does not move when the words arrive; the QR gives way first in a narrow column */
+.hs-dinvite__top {
+  display: flex;
+  align-items: flex-start;
+  gap: 24px;
+}
+.hs-qr--desk {
+  flex: 0 1 200px;
+  min-width: 0;
+}
+@media (min-width: 1200px) {
+  .hs-qr--desk {
+    flex-basis: 232px;
+  }
+}
+.hs-dinvite__words {
+  flex: none;
+}
+.hs-words--desk {
+  width: calc(30px + 10ch);
+  font-family: var(--font-mono);
+  font-size: var(--hs-t-h2);
+}
+.hs-words--desk .hs-words__word {
+  font-size: inherit;
+}
+.hs-dinvite__link {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.hs-dinvite__link .hs-link {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.hs-dinvite__link .hs-pill,
+.hs-droom .hs-pill {
+  flex: none;
+  white-space: nowrap;
+}
+.hs-droom {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+.hs-droom__label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* "Enter code words" and "Scan a QR code" in one row; the one opened leaves the other its half */
+.hs-halves {
+  display: flex;
+  gap: 10px;
+}
+.hs-halves > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.hs-halfslot {
+  width: calc(50% - 5px);
+}
+.hs-scan--desk {
+  max-width: 320px;
+}
+/* a join block that cannot reach the server (the codes `lost`): the field edge takes the held look */
+.hs-held[inert] .hs-linkfield {
+  border-color: var(--line-2);
+}
+.hs-devices--cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: var(--hs-home-gap);
+}
+/* About as a quiet footer: the title 16/600 muted, the items in the meta size, three columns */
+.hs-about__title {
+  font-size: var(--t-body);
+  font-weight: var(--w-strong);
+  line-height: 1.3;
+  color: var(--muted);
+}
+.hs-about--quiet .hs-fold__title {
+  font-size: var(--t-meta);
+  color: var(--muted);
+}
+.hs-about--quiet .hs-fold__body {
+  font-size: var(--t-meta);
+}
+.hs-about__cols {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 56px;
+  align-items: start;
+}
+
 /* The info button of the network warning: a 28px circle in a 44px target that does not grow the
    20px line; open = the ink inversion. */
 .hs-info {

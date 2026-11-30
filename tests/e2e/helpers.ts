@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 /**
  * Shared e2e helpers for the REAL, status-driven screens (the dev harness is gone).
@@ -10,10 +10,16 @@ import { expect, type Page } from '@playwright/test';
  *   - join by the words: `enter-words-btn` opens five fields (`word-input-N`) in its place — no Connect
  *     button: the join starts when the fifth field holds a list word; `words-error` names the bad ones;
  *   - `scan-qr-btn` opens the viewfinder in its place;
- *   - `invite-btn` opens the Invite screen (`invite`): `link-url`, the words (`invite-words`, the
- *     plain phrase), the room (`invite-room-code`), `invite-attempts`, `invite-back-btn`.
- * While the creator only waits on Invite, its `status` stays `idle` — the coordinator's waits live in
- * the invite slice, not in `connection`. An attempt through the invite drives `connection` as before.
+ *   - on a phone or a tablet (`data-device="touch"` on the app root) `invite-btn` opens the Invite
+ *     screen (`invite`): `link-url`, the words (`invite-words`, the plain phrase), the room
+ *     (`invite-room-code`), `invite-attempts`, `invite-back-btn`;
+ *   - on a computer (`data-device="desktop"`) there is neither: the same codes, under the same
+ *     testids, are made when the page opens and sit in the home's Invite column (`home-invite`).
+ * Which one a page is: the pointer at load (`pointer: coarse` → touch); the DEV-only `?pointer=coarse`
+ * / `?pointer=fine` picks either on any engine. The engine projects (chromium, firefox, webkit,
+ * interop) are computers, `mobile-webkit` a phone.
+ * While the creator only waits, its `status` stays `idle` — the coordinator's waits live in the invite
+ * slice, not in `connection`. An attempt through the invite drives `connection` as before.
  * Reconnect (`reconnect-btn` per device) sits on the home when a device is paired.
  *
  * The SAS confirmation is ASYMMETRIC "pick from 3 phrases":
@@ -67,9 +73,22 @@ export interface InviteCodes {
   room: string;
 }
 
-/** The codes on a tab's Invite screen, once both parts are there. */
+/** Whether a page has the desktop home (codes on the home) or the touch one (Invite someone). */
+export async function isDesktop(page: Page): Promise<boolean> {
+  const root = page.locator('[data-device]');
+  await expect(root).toHaveCount(1);
+  return (await root.getAttribute('data-device')) === 'desktop';
+}
+
+/** Where a tab shows its codes: the Invite screen, or the desktop home's Invite column. */
+export async function codesView(page: Page): Promise<Locator> {
+  return page.getByTestId((await isDesktop(page)) ? 'home-invite' : 'invite');
+}
+
+/** The codes on a tab — its Invite screen, or the desktop home's Invite column — once both parts are
+ *  there. */
 export async function readInvite(page: Page): Promise<InviteCodes> {
-  await expect(page.getByTestId('invite')).toBeVisible();
+  await expect(await codesView(page)).toBeVisible();
   // #<token>.<S>: both halves are 16-byte base64url (22 chars). The token is unguessable, so a stray
   // peer can't race the intended 1:1 — interloper-resistance is structural.
   await expect(page.getByTestId('link-url')).toHaveText(/#[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}$/, {
@@ -85,9 +104,10 @@ export async function readInvite(page: Page): Promise<InviteCodes> {
   return { link, words, room };
 }
 
-/** A taps "Invite someone" and reads every code from the Invite screen. A stays `idle` meanwhile. */
+/** A's codes: on a phone it taps "Invite someone" and reads the Invite screen; on a computer it reads
+ *  the home, where they were made when the page opened — no click. A stays `idle` meanwhile. */
 export async function openInvite(page: Page): Promise<InviteCodes> {
-  await page.getByTestId('invite-btn').click();
+  if (!(await isDesktop(page))) await page.getByTestId('invite-btn').click();
   const codes = await readInvite(page);
   await expect(page.getByTestId('status')).toHaveText('idle');
   return codes;

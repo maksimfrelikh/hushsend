@@ -125,6 +125,9 @@ export const STR = {
     en: 'The QR code, link, words and room code work for 10 minutes. Get new ones to invite a device.',
   },
   newCodes: { en: 'New codes' },
+  // the desktop home after a session that connected: no codes are made by themselves (README § Invite)
+  codesAgainDesc: { en: 'Get new codes to invite a device.' },
+  joinTitle: { en: 'Join' },
   codesLostDesc: { en: 'Check your internet connection. Your codes appear here once it is back.' },
 
   // --- scan (qr receive): the viewfinder replaces its button on the home ---

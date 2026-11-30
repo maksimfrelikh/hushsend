@@ -126,10 +126,13 @@ export class InviteCoordinator {
   // The two waits
   // ===========================================================================
 
-  /** Open both waits — a new generation of codes. A no-op while they are open or a session runs. */
+  /** Open both waits — a new generation of codes. A no-op while they are open or a session runs.
+   *  New codes are a new start: whether the last session connected stops mattering
+   *  (`invite.wasConnected`, which keeps the desktop home from making codes by itself). */
   startInvite(): void {
     if (this.pair || this.room || this.active !== this.main) return;
     if (this.getState().connection.status !== 'idle') return;
+    this.dispatch(inviteActions.wasConnected(false));
     this.generation += 1;
     this.ttlFired = false;
     this.retriedTokenTaken = false;
@@ -513,10 +516,13 @@ export class InviteCoordinator {
   }
 
   /** Every entry (a code, a link, the words, a QR, Reconnect): the waits are closed first —
-   *  `destroy` before each socket closes — then the entry runs on `main`. */
+   *  `destroy` before each socket closes — then the entry runs on `main`. A new session starts, so
+   *  what the last one reached no longer counts (`invite.wasConnected`): the server sees this entry
+   *  anyway, and only a session of its own that connects sets the flag again. */
   private enter(): SessionController {
     this.releaseActive();
     this.closeWaits();
+    this.dispatch(inviteActions.wasConnected(false));
     return this.main;
   }
 

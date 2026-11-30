@@ -19,7 +19,10 @@ import {
  *   - Back closes both; the codes expire (`?inviteTtlMs=`, DEV) and "New codes" makes new ones;
  *   - while somebody pairs through the invite, the room answers a pick with `busy`.
  *
- * The creator's `connection` stays `idle` while it only waits; the screen is Invite.
+ * The creator's `connection` stays `idle` while it only waits; the screen is Invite — on a phone. This
+ * project is a computer, where the same codes sit on the home from the start (helpers' `openInvite`
+ * reads either); Back and its Invite screen exist only on a phone, forced here with `pointer=coarse`.
+ * What the desktop home does around the codes: desktop.spec.ts.
  */
 
 async function tab(context: BrowserContext, query = ''): Promise<Page> {
@@ -112,10 +115,10 @@ test('a 1:1 success by the link closes the room: its four digits then find nothi
   await expect(a.getByTestId('status')).toHaveText('connected');
 });
 
-test('Back on Invite closes both: the room and the words find nothing; the next tap makes new codes', async ({
+test('Back on Invite closes both: the room and the words find nothing; the next tap makes new codes (a phone)', async ({
   context,
 }) => {
-  const a = await tab(context);
+  const a = await tab(context, '&pointer=coarse');
   const codes = await openInvite(a);
   await a.getByTestId('invite-back-btn').click();
   await expect(a.getByTestId('invite-btn')).toBeVisible();
@@ -183,8 +186,8 @@ test('a pick in the room while somebody pairs through the invite is answered "bu
   await expect(b.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
 });
 
-test('Back from "These codes expired" goes home', async ({ context }) => {
-  const a = await tab(context, '&inviteTtlMs=3000');
+test('Back from "These codes expired" goes home (a phone)', async ({ context }) => {
+  const a = await tab(context, '&inviteTtlMs=3000&pointer=coarse');
   await openInvite(a);
   await expect(a.getByTestId('codes-expired')).toBeVisible({ timeout: 15_000 });
   await a.getByTestId('invite-back-btn').click();
@@ -192,8 +195,8 @@ test('Back from "These codes expired" goes home', async ({ context }) => {
   await expect(a.getByTestId('invite-btn')).toBeVisible();
 });
 
-test('Back from "Lost the connection to the server" goes home', async ({ context }) => {
-  const a = await tab(context);
+test('Back from "Lost the connection to the server" goes home (a phone)', async ({ context }) => {
+  const a = await tab(context, '&pointer=coarse');
   await a.routeWebSocket(new RegExp(`:${process.env.E2E_SIGNALING_PORT ?? '8080'}(/|\\?|$)`), (ws) =>
     ws.close({ code: 1011, reason: 'test: no server' }),
   );
@@ -204,7 +207,7 @@ test('Back from "Lost the connection to the server" goes home', async ({ context
   await expect(a.getByTestId('invite-btn')).toBeVisible();
 });
 
-test('a link from the address bar while the codes are expired: no expired Invite during the join or after it', async ({
+test('a link from the address bar while the codes are expired: no expired codes during the join or after it; back home, new ones are made', async ({
   context,
 }) => {
   const a = await tab(context, '&inviteTtlMs=3000');
@@ -217,8 +220,10 @@ test('a link from the address bar while the codes are expired: no expired Invite
   await expect(a.getByTestId('codes-expired')).toHaveCount(0);
   await expect(a.getByTestId('status')).toHaveText('failed', { timeout: 30_000 });
   await a.getByTestId('reset-btn').click();
-  await expect(a.getByTestId('invite-btn')).toBeVisible();
-  await expect(a.getByTestId('invite')).toHaveCount(0);
+  // The desktop home: the session did not connect, so new codes are made at once.
+  await expect(a.getByTestId('codes-expired')).toHaveCount(0);
+  await expect(a.getByTestId('link-url')).toBeVisible({ timeout: 30_000 });
+  await expect(a.getByTestId('status')).toHaveText('idle');
 });
 
 /**

@@ -6,6 +6,9 @@ import { openInvite } from './helpers';
  * word fields and the viewfinder that replace their buttons in place, messages in reserved lines,
  * Reconnect only with a paired device, and the hold that an entry starts — every part quiet except
  * that entry's Cancel, which cancels the attempt back to this screen as it was.
+ *
+ * This project is a computer, so the home is the desktop one (the codes on it — desktop.spec.ts); the
+ * phone's order, with "Invite someone" last, is forced with the DEV `?pointer=coarse`.
  */
 
 const SIGNALING_PORT = process.env.E2E_SIGNALING_PORT ?? '8080';
@@ -32,8 +35,8 @@ const placeOf = (page: Page, testId: string): Promise<{ x: number; y: number; w:
 const reachable = (page: Page, testId: string): Promise<boolean> =>
   page.getByTestId(testId).evaluate((el) => !el.closest('[inert]'));
 
-test('the join block is in order: room code, link, code words, scanner — then Invite someone', async ({ page }) => {
-  await page.goto('/');
+test('the join block is in order: room code, link, code words, scanner — then Invite someone (a phone)', async ({ page }) => {
+  await page.goto('/?pointer=coarse');
   const order = ['room-sas-input', 'link-input', 'enter-words-btn', 'scan-qr-btn', 'invite-btn'];
   const tops = await Promise.all(
     order.map(async (id) => (await page.getByTestId(id).boundingBox())!.y),
@@ -45,7 +48,7 @@ test('the join block is in order: room code, link, code words, scanner — then 
 
 test('Reconnect does not exist without a paired device — no title, no empty state', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByTestId('invite-btn')).toBeVisible();
+  await expect(page.getByTestId('room-sas-input')).toBeVisible();
   await expect(page.getByTestId('reconnect-section')).toHaveCount(0);
   await expect(page.getByTestId('reconnect-btn')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Reconnect' })).toHaveCount(0);
@@ -134,7 +137,7 @@ test('a code entry holds the home; its Cancel stays live and brings the home bac
   // Held: nothing on the home can be reached — except the code's Cancel, in Join's place.
   await expect(page.getByTestId('code-cancel-btn')).toBeFocused();
   expect(await reachable(page, 'code-cancel-btn')).toBe(true);
-  for (const id of ['room-sas-input', 'link-input', 'enter-words-btn', 'scan-qr-btn', 'invite-btn', 'privacy-toggle']) {
+  for (const id of ['room-sas-input', 'link-input', 'enter-words-btn', 'scan-qr-btn', 'privacy-toggle']) {
     expect(await reachable(page, id), id).toBe(false);
   }
   await expect(page.getByTestId('join-room-sas-btn')).toBeHidden();
@@ -142,7 +145,7 @@ test('a code entry holds the home; its Cancel stays live and brings the home bac
   await page.getByTestId('code-cancel-btn').click();
   await expect(page.getByTestId('status')).toHaveText('idle');
   await expect(page.getByTestId('room-sas-input')).toHaveValue('');
-  expect(await reachable(page, 'invite-btn')).toBe(true);
+  expect(await reachable(page, 'privacy-toggle')).toBe(true);
   await expect(page.getByTestId('code-cancel-btn')).toBeHidden();
   expect(await reachable(page, 'code-cancel-btn')).toBe(false);
   await expect(page.locator('.hs-linkfield')).not.toHaveClass(/hs-linkfield--held/);

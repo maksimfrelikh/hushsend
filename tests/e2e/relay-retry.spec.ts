@@ -4,6 +4,7 @@ import { test, expect, type Browser, type BrowserContext, type Page } from '@pla
 import {
   BASE,
   confirmSas,
+  codesView,
   createLink,
   createSasRoom,
   createWords,
@@ -147,9 +148,9 @@ test('one tap only · nothing relays, the wait ends by itself, and "Start over" 
   await expect(receiver.getByTestId('ice-relay')).toHaveText('false');
 
   // The fallback is the behaviour from before the in-place retry: a NEW invite, in Reliable — the
-  // Invite screen with new codes, the session idle while they wait.
+  // codes (the Invite screen on a phone, the home here), the session idle while they wait.
   await sender.getByTestId('start-over-btn').click();
-  await expect(sender.getByTestId('invite')).toBeVisible({ timeout: 30_000 });
+  await expect(await codesView(sender)).toBeVisible({ timeout: 30_000 });
   await expect(sender.getByTestId('status')).toHaveText('idle');
   await expect(sender.getByTestId('link-url')).toHaveText(/#[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}$/);
   await expect(sender.getByTestId('link-url')).not.toHaveText(link);

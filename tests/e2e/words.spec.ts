@@ -6,7 +6,8 @@ import { createWords as readCreatedWords, pickWords, recordStatuses, statusesOf 
 
 /**
  * Step-3b "words" method, end to end through two Chromium tabs:
- *   - A taps "Invite someone" → reads the 5 spoken words from its Invite screen.
+ *   - A reads the 5 spoken words from its codes (on this computer the home made them on load; on a
+ *     phone "Invite someone" opens the Invite screen with them).
  *   - B types them into the five fields that open in place of "Enter code words"; the join starts by
  *     itself with the fifth word (there is no Connect button).
  *   - CPace over signaling derives the ISK; WebRTC brings up the DataChannel; a

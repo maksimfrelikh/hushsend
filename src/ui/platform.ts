@@ -47,3 +47,27 @@ export function onCoarsePointer(): boolean {
   if (typeof matchMedia === 'undefined') return false;
   return matchMedia('(pointer: coarse)').matches;
 }
+
+/**
+ * How the home behaves (README § UI): `touch` — a phone or a tablet, the primary pointer coarse: the
+ * home joins, and "Invite someone" makes the codes; `desktop` — the codes are made when the page opens
+ * and sit on the home beside the join block. Asked ONCE, when the page loads (App), and never again: a
+ * pointer plugged in or a window resized does not change what the page does.
+ *
+ * DEV-only `?pointer=coarse|fine` picks either on any engine (the e2e drives both); tree-shaken in
+ * production.
+ */
+export type DeviceKind = 'touch' | 'desktop';
+
+export function deviceKind(): DeviceKind {
+  if (import.meta.env.DEV) {
+    try {
+      const q = new URLSearchParams(window.location.search).get('pointer');
+      if (q === 'coarse') return 'touch';
+      if (q === 'fine') return 'desktop';
+    } catch {
+      /* no window — fall through */
+    }
+  }
+  return onCoarsePointer() ? 'touch' : 'desktop';
+}

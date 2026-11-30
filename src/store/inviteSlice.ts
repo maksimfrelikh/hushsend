@@ -1,5 +1,6 @@
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import type { NatCheckResult } from '../core/natCheck';
+import { connectionActions, type ConnectionStatus } from './connectionSlice';
 import type { PeerInfo } from '../types/protocol';
 
 /**
@@ -31,6 +32,12 @@ export interface InviteState {
    *  wait becomes the session, kept through its failure, gone with it. A failure screen offers new
    *  codes only to that side, never to somebody who joined another person's codes. */
   ownSession: boolean;
+  /** The last session on this page reached `connected` (README § Invite → the desktop home). Set by
+   *  `connectionEstablished`, whoever's it was; cleared when new codes are made or a new session
+   *  starts (the coordinator), and by a reload. `reset` keeps it: it must outlive the failure screen
+   *  and "Back home", so a desktop home that comes back after a session does not make codes by itself
+   *  — the server would learn from them when the session ended. */
+  wasConnected: boolean;
 }
 
 const initialState: InviteState = {
@@ -40,6 +47,7 @@ const initialState: InviteState = {
   nat: null,
   engaged: false,
   ownSession: false,
+  wasConnected: false,
 };
 
 const slice = createSlice({
@@ -83,7 +91,15 @@ const slice = createSlice({
     ownSession(state, action: PayloadAction<boolean>) {
       state.ownSession = action.payload;
     },
-    reset: () => initialState,
+    wasConnected(state, action: PayloadAction<boolean>) {
+      state.wasConnected = action.payload;
+    },
+    reset: (state) => ({ ...initialState, wasConnected: state.wasConnected }),
+  },
+  extraReducers: (builder) => {
+    builder.addCase(connectionActions.connectionEstablished, (state) => {
+      state.wasConnected = true;
+    });
   },
 });
 
@@ -99,6 +115,15 @@ export function codesBlockState(invite: InviteState): CodesState {
   if (parts.includes('expired')) return 'expired';
   if (parts.includes('lost')) return 'lost';
   return 'none';
+}
+
+/**
+ * The desktop home makes its codes by itself (README § Invite → the desktop home) when the page is
+ * idle with no code block at all — after load, a failure, a cancel or Back — but not after a session
+ * that reached `connected`: then the home offers "New codes" and waits for the tap.
+ */
+export function codesDue(invite: InviteState, status: ConnectionStatus): boolean {
+  return status === 'idle' && codesBlockState(invite) === 'none' && !invite.wasConnected;
 }
 
 export const inviteActions = slice.actions;

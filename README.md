@@ -42,8 +42,9 @@ duration is not the server's to know, for every method including reconnect. The 
 | **Words** | one public word from the EFF short list | **CPace PAKE** over 4 secret words (~41 bits), ≤10 attempts | reading a phrase aloud, over a call |
 | **Room** | 4-digit code → a **mesh lobby** (up to 8 peers, pick who to pair with) | **SAS** — asymmetric pick-from-3: one side reads its phrase, the other picks blind | a room of people, any pair including joiner↔joiner |
 
-"Invite someone" shows all four at once — the link, its QR, the words and the room — and whoever comes
-by any of them is the one you invited (§ Invite — one link and one set of words for one receiver).
+All four are shown at once — the link, its QR, the words and the room: on a computer on the home as
+soon as it opens, on a phone after "Invite someone" — and whoever comes by any of them is the one you
+invited (§ Invite — one link and one set of words for one receiver).
 
 Paired once, two devices can **reconnect with no human step and no code**: tap *Reconnect* on both,
 in either order, and they meet at a rendezvous derived from the pairing secret they share. Each then
@@ -166,8 +167,11 @@ were not re-run); after the review fixes the same day, vitest 557 of 557 and the
 vitest 561 of 561, the chromium e2e 83 passed and 2 skipped, the phone profile 5 of 5 (two loopback
 STUN servers); after the review fixes (2026-11-30) vitest 572 of 572, chromium 89 passed and 2
 skipped, the phone profile 5 of 5; after the second round (the link-only rule, the owner-ended
-rooms) vitest 575 of 575, chromium 94 passed and 2 skipped, the phone profile 5 of 5; the axe and screenshot gates were not re-run — their scenes still describe the old
-home, Share and words screens and are rewritten with the screenshot baselines in a later stage.
+rooms) vitest 575 of 575, chromium 94 passed and 2 skipped, the phone profile 5 of 5; with the
+desktop home (2026-11-30) vitest 580 of 580, chromium 108 passed and 2 skipped, the phone profile 5 of
+5. The axe and screenshot gates were not re-run — their scenes still describe the old home, Share and
+words screens, and on their desktop Chromium the home is now the desktop one (with no signaling
+server there its codes read `lost`); they are rewritten with the screenshot baselines in a later stage.
 Refresh them here whenever the suite grows.
 
 A second internal audit on **2026-09-12**, modelling a fully malicious signaling server rather than a
@@ -1270,11 +1274,12 @@ generate / build / parse) + the link/qr branches in `SessionController`; no new 
 
 #### Invite — one link and one set of words for one receiver
 
-**The only way to make codes, since 2026-11-29**: "Invite someone" on the home opens the Invite
-screen (`src/ui/screens/InviteScreen.tsx`) with the QR, the link, the five words and the 4-digit room
-at once — for now on every device; the desktop home with the codes on it is the next stage. The old
-create paths (a words session, a link session, a room on its own) and their screens are gone from the
-UI. Code: `SessionController.createInviteSession` and the invite section after the link/qr one,
+**The only way to make codes, since 2026-11-29**: on a phone or a tablet "Invite someone" on the home
+opens the Invite screen (`src/ui/screens/InviteScreen.tsx`) with the QR, the link, the five words and
+the 4-digit room at once; on a computer (since 2026-11-30) the same codes are made when the page opens
+and sit on the home itself (`src/ui/screens/HomeInvite.tsx`, the desktop home below). The old create
+paths (a words session, a link session, a room on its own) and their screens are gone from the UI.
+Code: `SessionController.createInviteSession` and the invite section after the link/qr one,
 `src/core/invite/InviteCoordinator.ts`, `src/store/inviteSlice.ts`.
 
 - **One room, two names, two secrets.** `create=1&codeType=invite&room=<token>`: the client takes a
@@ -1372,7 +1377,36 @@ UI. Code: `SessionController.createInviteSession` and the invite section after t
   start, and a retry lengthens neither; 4012 `token taken` is tried once more with a
   new token and new secrets, then `lost`. The network check runs once per generation of codes
   (§ Network check).
-- **The screen.** `idle` shows the Invite screen while the code block (`codesBlockState`) is not
+- **The desktop home (2026-11-30, the owner's decisions).** Which home a page has is decided ONCE, when
+  it loads, and never changes: `matchMedia('(pointer: coarse)')` → touch (a phone, a tablet), anything
+  else → desktop (`platform.ts` `deviceKind`, the `Device` context of `ui.tsx`, `data-device` on the
+  app root; DEV `?pointer=coarse|fine` picks either on any engine). The desktop home has no "Invite
+  someone" and no Invite screen: `DesktopCodes` (`App.tsx`) calls `startInvite()` whenever
+  `codesDue` (`inviteSlice.ts`) holds — the page `idle` with no code block at all and the last session
+  NOT connected. So codes are made when the page opens, and again whenever the home comes back
+  without them after a failure, a cancel (Cancel while an entry is held), Back (the lobby, the
+  reconnect wait) or "Back home"; `startInvite` is a no-op while codes are open or a session runs, and
+  "New words" / "Start over" (`regenerate`, the coordinator's start-over) open the new invite in the
+  same call, so nothing is made twice. **After a session that reached `connected` nothing is made by
+  itself**: new codes at that moment would tell the server when the session ended — the very thing
+  close-on-connect keeps from it (§ Signaling WS lifecycle). The home shows a quiet box instead, "Get
+  new codes to invite a device." with "New codes" (`codes-again`). The flag is
+  `invite.wasConnected`: set by `connectionEstablished` whoever's session it was, kept by the
+  slice's `reset` (so it outlives the failure screen, "Close channel" and "Back home"), cleared by
+  `startInvite` (so by "New codes") and by every entry (`enter`: the server sees that entry anyway, and
+  only a session of its own that connects sets it again), and gone with a reload. A link in the
+  address bar at load is joined (LinkFragmentJoin, whose effect runs first; `DesktopCodes` also
+  reads the fragment) and no codes are made for it; after that session the same rule applies. A
+  `hashchange` with codes up is an entry like any other (the waits close first). Making codes leaves
+  `connection` `idle`: nothing is held or `inert`, and every place of the block is reserved — also
+  while there is no block and one is due, and while an entry from the join block is held after it
+  closed the codes. Somebody coming through the codes holds the WHOLE home (both columns, no Cancel —
+  the attempt is theirs); an entry from the join block holds it with that entry's Cancel live, and the
+  cancel brings the codes back by the rule above. With both parts `lost` the join block and Reconnect
+  are held too (board HomeV2OfflineDesktop) until "Try again" reaches the server. The server sees a
+  desktop page open as the two creates — the page itself came from the same box (§ Risk 3b) — and,
+  in Max privacy, the network check runs with them (§ Network check). The layout: § UI.
+- **The screen.** On a phone `idle` shows the Invite screen while the code block (`codesBlockState`) is not
   `none` — being made, ready, expired or lost — and the home otherwise (`screens/index.tsx`); an
   attempt through the invite holds the Invite screen as every screen is held, and a failed one comes
   back to it with the same codes and the counter (`invite.attempts`) in its reserved line. Every
@@ -1384,8 +1418,8 @@ UI. Code: `SessionController.createInviteSession` and the invite section after t
   usable and the lost one says so in its own place ("No connection" beside the phone's QR), with "Try
   again" for it alone. Back is `cancelInvite`, which empties the block whatever state it was in; an
   entry while the codes are expired or lost empties it too, so neither screen comes back after. The
-  network check's verdict for the codes (`invite.nat`) is a short line under the title with an info
-  button; the full text opens in an inverted popover (`components/NatNotice.tsx`, the kit's
+  network check's verdict for the codes (`invite.nat`) is a short line under the title (on the desktop
+  home under "Invite", and only while Max privacy is chosen) with an info button; the full text opens in an inverted popover (`components/NatNotice.tsx`, the kit's
   `useFocusTrap`), which closes when the screen is held. The QR's quiet zone is the white tile around
   it (`qr.ts` draws no margin). The time left is never shown. A failure screen offers new codes ("New
   words", "Start over" after a compromised end) only when the session came from this page's codes
@@ -1400,10 +1434,17 @@ UI. Code: `SessionController.createInviteSession` and the invite section after t
   codes or on to the lobby, the room promoted, the TTL, `lost`, 4012, entries and a link while waiting,
   the mode to every controller, one network check per generation, the page's work once, `pagehide`,
   "New words" opening a new invite, Back emptying expired or lost codes, an entry after expiry, the
-  compromised end), over the hub in `src/core/testing/fakeTransport.ts`. End to end:
+  compromised end, `wasConnected` and `codesDue` through a connection, its loss, a failure, a cancel
+  and an entry), over the hub in `src/core/testing/fakeTransport.ts`. End to end:
   `tests/e2e/invite.spec.ts` (the words and the link as one invite with one counter, the same codes
   after a failed attempt, the room's lobby ending the invite, a 1:1 success ending the room, Back,
-  expiry and "New codes", `busy` from the room during an attempt) and `tests/e2e/home.spec.ts`.
+  expiry and "New codes", `busy` from the room during an attempt — Back and its screen forced to a
+  phone with `pointer=coarse`), `tests/e2e/desktop.spec.ts` (the codes at load with no click and one
+  generation of creates; a link at load joining with no create; "New codes" and no create after a
+  session that connected — closed, or lost and "Back home"; new codes by themselves after a failed
+  entry, a cancel and a dead link; `hashchange` closing the codes; `lost` holding the join block; a
+  Reconnect closing the codes; the whole home held, with and without a live Cancel; one generation
+  after "New words"; two columns and the folded order) and `tests/e2e/home.spec.ts`.
 
 ### Crypto
 
@@ -2103,7 +2144,9 @@ attestation: it refuses nothing and never changes the mode.
   WebRTC — is **`unknown`**, which is benign and shown nowhere.
 - **When.** `SessionController.startNatCheck`, called from `openSignaling`: once per session, on the
   user's action that starts a pairing (an invite, a code, Reconnect, a link opened), in Max privacy
-  only, in parallel with the rendezvous. Never on page load. Measured from the home network against
+  only, in parallel with the rendezvous. Never on page load by itself — but the desktop home makes its
+  codes when the page opens (§ Invite — one link and one set of words for one receiver), so there the
+  check runs on load, with them, in Max privacy; a phone asks nothing until "Invite someone". Measured from the home network against
   the live servers: `direct` after 0.4–0.5 s in Chromium and Firefox. A result that arrives after its
   session ended is dropped. Reliable does not ask: its relay covers the case. The two waits of the
   coordinator (§ Invite — one link and one set of words for one receiver) do not ask each for itself:
@@ -2140,9 +2183,10 @@ attestation: it refuses nothing and never changes the mode.
   whole check in each engine against the two-port servers.
 - **Tests**: `natCheck.test.ts` (the parser and the verdict, including WebKit's re-gathered sockets in
   both directions); `tests/e2e/nat-check.spec.ts` (two STUN servers run by the spec, pointed at with
-  the DEV-only `?natCheck=<url>,<url>`: nothing asked on page load; a symmetric answer warns on the
-  invite screen and is named on the failure screen of both sides; equal answers read `direct` and
-  show nothing; a silent server reads `unknown`; Reliable asks nothing); the fifth case of
+  the DEV-only `?natCheck=<url>,<url>`: a phone asks nothing on page load; a symmetric answer warns
+  with the codes the desktop home made on load and is named on the failure screen of both sides;
+  equal answers read `direct` and show nothing; a silent server reads `unknown`; Reliable asks
+  nothing, and a switch to Max with the codes up asks and remakes no code); the fifth case of
   `tests/nat/nat.spec.ts` (§ The NAT suite). Visual scenes `share-nat`, `connecting-nat`,
   `failed-direct-nat`.
 
@@ -2380,7 +2424,7 @@ change travels live in the kit's own notes; its `README.md` is the consumer cont
 - **Screen set (the decisions taken with the owner — do not relitigate):** base width 375, breakpoints
   680 (top bar 56 → 64, gutter 20 → 34) and 1440 (gutter 72). No "Waiting for your peer…" copy
   anywhere, waiting is implied — the one line a waiting screen can gain is the network check's
-  warning (§ Network check). Home (since 2026-11-29, the same on every device for now): h1, the Max
+  warning (§ Network check). Home on a phone or a tablet (since 2026-11-29): h1, the Max
   privacy / Reliable two-word radio group with a one-line description, then the join block in this
   order — "Room code" over the four digits and Join; the link field with Paste inside it (only where
   the page may read the clipboard; a valid link from Paste joins at once, a typed one waits for Join,
@@ -2397,7 +2441,25 @@ change travels live in the kit's own notes; its `README.md` is the consumer cont
   (Share only where `navigator.share` exists), then "Read these words aloud", the failed-attempts line
   and the five numbered words in two columns, then Back; from 680 the QR, link and buttons on the left
   and the words large on the right with the room under them, in a 700px column (§ Invite has the
-  states). Room
+  states). **The desktop home** (since 2026-11-30; which home a page has and when its codes are made:
+  § Invite — one link and one set of words for one receiver), boards HomeV2Desktop (1440) and
+  HomeV2Desktop1024, `.hs-home` in `app.css`: from 960px two columns over a 1152px measure — the h1
+  over the left one and the mode with its line over the right, in one row; then "Invite" (the network
+  line under it; the QR beside "Read these words aloud" with the attempts line and the five words, which
+  take the width of the list's longest word, ten letters, so nothing moves when they arrive and the QR
+  gives way first in a narrow column; the link with Copy link; a rule; "Room", "up to 8 devices", the
+  number, Copy code) and "Join" (the same join block, "Enter code words" and "Scan a QR code" in one
+  row of halves — the one opened takes the width in its place, the other keeps its half; the
+  viewfinder is 320px wide); then Reconnect with its devices in the same two columns and, under a rule,
+  About as a quiet footer (the title 16/600 muted, the items in three columns). From 1200 the 1440
+  board's geometry (112 between the columns, a 232px QR, 40 above the columns); from 960 to 1200 the
+  1024 board's (64, 200, 28, the page 24 from the top bar) — the gutter stays the kit's `--gut`, so at
+  1024 the columns are 17px narrower than the board's and the QR gives way to about 183px. Below 960
+  (two columns of the 1024 geometry stop holding the longest word beside a 160px QR and the two
+  halves) the home folds into one column: Join, then Invite with the codes in the Invite screen's own
+  layouts — the phone's below 680, the tablet's (700px) above — then Reconnect and About, one column
+  each. No board draws the folded home; it is built from the same parts. Every other screen keeps the
+  520 column. Room
   lobby: the 4-digit code is the hero, Copy code, the roster ROWS are the tap targets, the busy reply is
   a one-time notice line above the roster (role=alert). Code words: read = five numbered mono words on
   Invite, the attempt line, NO copy button (spoken, never pasted); enter = five fields with a listbox

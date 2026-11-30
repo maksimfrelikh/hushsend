@@ -12,6 +12,7 @@ import {
 import { copyToClipboard } from 'stark-ui-kit';
 import { useAppSelector } from '../store/hooks';
 import { usePrefs, useT } from './prefs';
+import type { DeviceKind } from './platform';
 
 /* ------------------------------------------------------------------------------------------------
  * Primitives shared by the screens. Composition, hierarchy and states come from the design
@@ -525,6 +526,15 @@ export function TopBar(): ReactElement {
  * The router provides it; <Screen> turns it into `inert`.
  */
 export const ScreenBusy = createContext(false);
+
+/** Which home this page has (platform.ts `deviceKind`), decided once at load by App. `touch` outside
+ *  the app (a screen rendered on its own), the behaviour every device had before the desktop home. */
+export const Device = createContext<DeviceKind>('touch');
+
+/** True on the desktop home: the codes sit on the home, there is no Invite screen. */
+export function useDesktop(): boolean {
+  return useContext(Device) === 'desktop';
+}
 
 /** A screen: the single column. `center` stacks everything in the middle of the viewport (the
  *  connecting / failed family). While held (ScreenBusy) the whole screen is `inert` — no control on

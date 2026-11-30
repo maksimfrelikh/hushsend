@@ -51,11 +51,11 @@ import { hub, resetTransport, type MockPeerConnection } from '../testing/fakeTra
 import { Keystore, MemoryKeystoreBackend } from '../keystore';
 import { parseLink } from '../link/link';
 import type { AppDispatch } from '../../store';
-import connection from '../../store/connectionSlice';
+import connection, { connectionActions } from '../../store/connectionSlice';
 import transfer from '../../store/transferSlice';
 import history from '../../store/historySlice';
 import dev from '../../store/devSlice';
-import invite, { codesBlockState } from '../../store/inviteSlice';
+import invite, { codesBlockState, codesDue, inviteActions } from '../../store/inviteSlice';
 import type { PrivacyMode } from '../iceServers';
 
 const DIRECT = "couldn't connect directly (Max privacy)";
@@ -445,7 +445,7 @@ describe('cancelInvite (Back on Invite)', () => {
 });
 
 describe('an attempt that ends the invite as compromised', () => {
-  it('a refused description by the link: connection fails as tampered, the room goes with it, the session is marked as this page\'s own', async () => {
+  it("a refused description by the link: connection fails as tampered, the room goes with it, the session is marked as this page's own", async () => {
     const p = await started();
     await joinByToken(p);
     pcOf(p.pairCtrl()).handlers.onTampered?.(
@@ -473,12 +473,16 @@ describe('an attempt that ends the invite as compromised', () => {
     );
     await settle();
     expect(p.conn().status).toBe('idle');
-    expect(p.inv()).toMatchObject({ pair: before.pair, attempts: { count: 1, max: 10 }, ownSession: false });
+    expect(p.inv()).toMatchObject({
+      pair: before.pair,
+      attempts: { count: 1, max: 10 },
+      ownSession: false,
+    });
     expect(p.inv().room.code).toBe(before.room);
     expect(openIds()).toEqual(expect.arrayContaining([p.pairId, p.roomId]));
   });
 
-  it('a joiner of somebody else\'s codes is not marked as its own session', async () => {
+  it("a joiner of somebody else's codes is not marked as its own session", async () => {
     const q = page();
     void q.co.joinWordsSession(['bathrobe', 'gadget', 'spider', 'ladder', 'digit']);
     await settle(1_000);
@@ -748,5 +752,82 @@ describe('the generation’s time', () => {
     await settle(INVITE_TTL_MS / 2);
     expect(p.inv().pair.state).toBe('expired');
     expect(p.inv().room.state).toBe('expired');
+  });
+});
+
+describe('whether the last session connected (the desktop home makes codes by itself otherwise)', () => {
+  const due = (p: Page): boolean => codesDue(p.inv(), p.conn().status);
+
+  it('a fresh page is due codes; the codes being made, or ready, are not due again', async () => {
+    const p = page();
+    expect(due(p)).toBe(true);
+    p.co.startInvite();
+    expect(due(p)).toBe(false);
+    await settle();
+    expect(due(p)).toBe(false);
+  });
+
+  it('connected through the invite, then "Close channel": the flag outlives the reset, no codes are due', async () => {
+    const p = await started();
+    const b = await joinByWord(p);
+    pcOf(p.pairCtrl()).open();
+    pcOf(b.sc).open();
+    await settle();
+    expect(p.conn().status).toBe('connected');
+    expect(p.inv().wasConnected).toBe(true);
+    p.co.dispose();
+    expect(p.conn().status).toBe('idle');
+    expect(codesBlockState(p.inv())).toBe('none');
+    expect(p.inv().wasConnected).toBe(true);
+    expect(due(p)).toBe(false);
+    // "New codes": the flag goes, a generation starts
+    p.co.newCodes();
+    expect(p.inv().wasConnected).toBe(false);
+    await settle();
+    expect(p.inv()).toMatchObject({ pair: { state: 'ready' }, room: { state: 'ready' } });
+  });
+
+  it('connected, then the channel lost: the failure screen and "Back home" keep the flag', async () => {
+    const p = await started();
+    const b = await joinByToken(p);
+    pcOf(p.pairCtrl()).open();
+    pcOf(b.sc).open();
+    await settle();
+    expect(p.conn().status).toBe('connected');
+    pcOf(b.sc).close();
+    await settle();
+    expect(p.conn().status).toBe('failed');
+    expect(p.inv().wasConnected).toBe(true);
+    p.co.dispose(); // "Back home"
+    expect(p.conn().status).toBe('idle');
+    expect(due(p)).toBe(false);
+  });
+
+  it('a failed attempt, a failure for good and a cancel never set it: codes are due again at home', async () => {
+    const p = await started();
+    const b = await joinByWord(p, /* wrong */ true);
+    pcOf(p.pairCtrl()).open();
+    pcOf(b.sc).open();
+    await settle();
+    expect(p.conn().status).toBe('idle'); // back to the same codes
+    expect(p.inv().wasConnected).toBe(false);
+    await joinByToken(p);
+    pcOf(p.pairCtrl()).failIce();
+    await settle();
+    expect(p.conn().status).toBe('failed');
+    p.co.dispose(); // "Back home"
+    expect(due(p)).toBe(true);
+  });
+
+  it('any authenticated session sets it, the reset of the session keeps it, the next entry clears it', async () => {
+    const p = page();
+    p.store.dispatch(connectionActions.connectionEstablished());
+    expect(p.inv().wasConnected).toBe(true);
+    p.store.dispatch(inviteActions.reset());
+    expect(p.inv().wasConnected).toBe(true);
+    // an entry: the server sees it anyway, and only a session of its own that connects sets it again
+    void p.co.joinRoomSession('1234');
+    expect(p.inv().wasConnected).toBe(false);
+    await settle();
   });
 });

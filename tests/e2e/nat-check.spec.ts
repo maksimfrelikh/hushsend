@@ -1,7 +1,7 @@
 import dgram from 'node:dgram';
 import os from 'node:os';
 import { test, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
-import { BASE, createLink, fragmentOf } from './helpers';
+import { BASE, createLink, fragmentOf, openInvite, readInvite } from './helpers';
 
 /**
  * E2E for the network check (src/core/natCheck.ts) — the REAL check, in each engine, against two STUN
@@ -16,6 +16,9 @@ import { BASE, createLink, fragmentOf } from './helpers';
  * `?natCheck=<url>,<url>` (DEV-only) points the check at them; the pairing itself still runs with no
  * STUN at all, as in every other spec, so nothing here depends on a real connection. `forceIceFail`
  * drives the direct failure the warning is about.
+ *
+ * The check runs with the codes. A computer (this project) makes them when the page opens, so the
+ * check runs then, in Max privacy; a phone (`pointer=coarse`) asks nothing until "Invite someone".
  */
 
 const MAPPED_IP = '203.0.113.7'; // TEST-NET-3: an address nothing here can be confused with
@@ -82,27 +85,39 @@ async function servers(
   return { a, b, query: `natCheck=stun:${host}:${a.port},stun:${host}:${b.port}` };
 }
 
-async function openTab(browser: Browser, url: string): Promise<Page> {
+async function openTab(browser: Browser, url: string, reliable = false): Promise<Page> {
   const context = await browser.newContext({ baseURL: BASE });
   openContexts.push(context);
+  // The mode is a stored preference: Reliable from the first frame, before any codes are made.
+  if (reliable) await context.addInitScript(() => localStorage.setItem('hushsend.privacy', 'reliable'));
   const page = await context.newPage();
   await page.goto(`${BASE}${url}`);
   return page;
 }
 
-test('network check · a symmetric NAT is announced on the Invite screen and named on the failure screen', async ({
+test('network check · a phone asks nothing on page load: the check belongs to "Invite someone"', async ({
+  browser,
+  browserName,
+}) => {
+  const { a, b, query } = await servers(browserName, { portOffset: 1 });
+  const phone = await openTab(browser, `/?pointer=coarse&${query}`);
+  await expect(phone.getByTestId('privacy-toggle')).toHaveAttribute('aria-checked', 'true');
+  await phone.waitForTimeout(1_000);
+  expect(a.seen).toHaveLength(0);
+  expect(b.seen).toHaveLength(0);
+  await createLink(phone, 'link');
+  await expect(phone.getByTestId('nat-warning')).toBeVisible();
+});
+
+test('network check · a symmetric NAT is announced with the codes and named on the failure screen', async ({
   browser,
   browserName,
 }) => {
   const { a, b, query } = await servers(browserName, { portOffset: 1 });
   const sender = await openTab(browser, `/?forceIceFail=1&${query}`);
 
-  // Nothing is asked on page load: the check belongs to the action that starts a pairing.
+  // A computer makes its codes when the page opens, and the check runs with them (Max privacy).
   await expect(sender.getByTestId('privacy-toggle')).toHaveAttribute('aria-checked', 'true');
-  await sender.waitForTimeout(1_000);
-  expect(a.seen).toHaveLength(0);
-  expect(b.seen).toHaveLength(0);
-
   const link = await createLink(sender, 'link');
   await expect(sender.getByTestId('nat-warning')).toBeVisible();
   await expect(sender.getByTestId('nat-verdict')).toHaveText('symmetric');
@@ -157,15 +172,27 @@ test('network check · a destination that never answers reads `unknown`, not `di
   expect(b.seen.length).toBeGreaterThan(0); // it was asked; it just did not answer
 });
 
-test('network check · Reliable does not run it', async ({ browser, browserName }) => {
+test('network check · Reliable does not run it; a switch to Max with the codes up does, and changes no code', async ({
+  browser,
+  browserName,
+}) => {
   const { a, b, query } = await servers(browserName, { portOffset: 1 });
-  const sender = await openTab(browser, `/?${query}`);
-  await sender.getByTestId('privacy-reliable').click();
+  const sender = await openTab(browser, `/?${query}`, /* reliable */ true);
   await expect(sender.getByTestId('privacy-toggle')).toHaveAttribute('aria-checked', 'false');
-  await createLink(sender, 'link');
+  const codes = await openInvite(sender);
   await sender.waitForTimeout(2_000);
   expect(a.seen).toHaveLength(0);
   expect(b.seen).toHaveLength(0);
   await expect(sender.getByTestId('nat-verdict')).toHaveText('—');
   await expect(sender.getByTestId('nat-warning')).toHaveCount(0);
+
+  // Max privacy while the codes wait: the check this generation has not had runs now; the codes stay.
+  await sender.getByTestId('privacy-toggle').click();
+  await expect(sender.getByTestId('nat-warning')).toBeVisible({ timeout: 30_000 });
+  expect(a.seen.length).toBeGreaterThan(0);
+  expect(await readInvite(sender)).toEqual(codes);
+  // Back to Reliable: the warning is about Max privacy alone, and still nothing is remade.
+  await sender.getByTestId('privacy-reliable').click();
+  await expect(sender.getByTestId('nat-warning')).toHaveCount(0);
+  expect(await readInvite(sender)).toEqual(codes);
 });

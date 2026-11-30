@@ -3,12 +3,21 @@ import { useSession } from '../SessionProvider';
 import { useAppSelector } from '../../store/hooks';
 import { codesBlockState, type InviteState } from '../../store/inviteSlice';
 import { useT } from '../prefs';
-import { Screen, Space, Pill, BackLink, CopyPill, SharePill, MessageLine, useMediaQuery } from '../ui';
+import {
+  Screen,
+  Space,
+  Pill,
+  BackLink,
+  CopyPill,
+  SharePill,
+  MessageLine,
+  useMediaQuery,
+} from '../ui';
 import { linkToQrSvg } from '../qr';
 import { NatNotice } from '../components/NatNotice';
 
 /** The tablet layout from here — the app's one breakpoint below the desktop (README § UI). */
-const WIDE = '(min-width: 680px)';
+export const WIDE = '(min-width: 680px)';
 
 /**
  * "Invite someone": every way in at once, from the coordinator's two waits (core/invite/
@@ -87,12 +96,12 @@ export function InviteScreen(): ReactElement {
   );
 }
 
-type Part = 'shown' | 'lost' | 'gone';
-const partOf = (state: InviteState['pair']['state']): Part =>
+export type Part = 'shown' | 'lost' | 'gone';
+export const partOf = (state: InviteState['pair']['state']): Part =>
   state === 'ready' || state === 'creating' ? 'shown' : state === 'lost' ? 'lost' : 'gone';
 
 /** Phone: QR + room in a row, then the link and its buttons, then the words. */
-function Narrow({ invite }: { invite: InviteState }): ReactElement {
+export function Narrow({ invite }: { invite: InviteState }): ReactElement {
   const t = useT();
   const session = useSession();
   const pair = partOf(invite.pair.state);
@@ -127,7 +136,7 @@ function Narrow({ invite }: { invite: InviteState }): ReactElement {
 }
 
 /** From 680: QR, link and buttons on the left; the words large on the right, the room under them. */
-function Wide({ invite }: { invite: InviteState }): ReactElement {
+export function Wide({ invite }: { invite: InviteState }): ReactElement {
   const t = useT();
   const session = useSession();
   const pair = partOf(invite.pair.state);
@@ -172,7 +181,16 @@ function Wide({ invite }: { invite: InviteState }): ReactElement {
 
 /** The QR of the link, drawn locally (nothing leaves the device); an empty box of the same size until
  *  the link and its SVG are there. */
-function QrBox({ link, side }: { link: string | null; side?: boolean }): ReactElement {
+export function QrBox({
+  link,
+  side,
+  desk,
+}: {
+  link: string | null;
+  side?: boolean;
+  /** beside the words on the desktop home */
+  desk?: boolean;
+}): ReactElement {
   const t = useT();
   const [svg, setSvg] = useState<{ link: string; svg: string } | null>(null);
   useEffect(() => {
@@ -185,8 +203,9 @@ function QrBox({ link, side }: { link: string | null; side?: boolean }): ReactEl
       alive = false;
     };
   }, [link]);
-  const cls = `hs-qr${side ? ' hs-qr--side' : ''}`;
-  if (!link || svg?.link !== link) return <div className={`${cls} hs-qr--loading`} aria-hidden="true" />;
+  const cls = `hs-qr${side ? ' hs-qr--side' : ''}${desk ? ' hs-qr--desk' : ''}`;
+  if (!link || svg?.link !== link)
+    return <div className={`${cls} hs-qr--loading`} aria-hidden="true" />;
   // The SVG is generated locally from our own link (only [A-Za-z0-9_-./#:] characters reach it, and
   // the QR draws rectangles, not markup) — no injection surface.
   return (
@@ -201,7 +220,7 @@ function QrBox({ link, side }: { link: string | null; side?: boolean }): ReactEl
 }
 
 /** The link as text. Until it is there, a hidden line of the same length keeps its place. */
-function LinkLine({ link }: { link: string | null }): ReactElement {
+export function LinkLine({ link }: { link: string | null }): ReactElement {
   if (!link) {
     const shape = `${window.location.origin}/#${'x'.repeat(22)}.${'x'.repeat(22)}`;
     return (
@@ -217,7 +236,7 @@ function LinkLine({ link }: { link: string | null }): ReactElement {
   );
 }
 
-function LinkActions({ link }: { link: string | null }): ReactElement {
+export function LinkActions({ link }: { link: string | null }): ReactElement {
   const t = useT();
   return (
     <div className="hs-pill-row">
@@ -235,7 +254,7 @@ function LinkActions({ link }: { link: string | null }): ReactElement {
 }
 
 /** "N / 10 failed attempts" in its reserved line — the invite's one counter, through either name. */
-function Attempts({ invite }: { invite: InviteState }): ReactElement {
+export function Attempts({ invite }: { invite: InviteState }): ReactElement {
   const t = useT();
   const { count, max } = invite.attempts;
   return (
@@ -250,7 +269,16 @@ function Attempts({ invite }: { invite: InviteState }): ReactElement {
  * spoken, never pasted. A screen-reader (and test) mirror carries the plain phrase; the numbered list
  * is hidden from the tree so it is not read twice. Five rows of the same height until they arrive.
  */
-function Words({ words, grid }: { words: string[] | null; grid?: boolean }): ReactElement {
+export function Words({
+  words,
+  grid,
+  desk,
+}: {
+  words: string[] | null;
+  grid?: boolean;
+  /** the desktop home: one column as wide as the longest word of the list, so nothing moves */
+  desk?: boolean;
+}): ReactElement {
   const rows = words ?? Array<string>(5).fill(' ');
   return (
     <>
@@ -259,7 +287,10 @@ function Words({ words, grid }: { words: string[] | null; grid?: boolean }): Rea
           {words.join(' ')}
         </p>
       )}
-      <ol className={grid ? 'hs-words hs-words--grid' : 'hs-words'} aria-hidden="true">
+      <ol
+        className={`hs-words${grid ? ' hs-words--grid' : ''}${desk ? ' hs-words--desk' : ''}`}
+        aria-hidden="true"
+      >
         {rows.map((word, i) => (
           <li key={i} className="hs-words__row">
             <span className="hs-words__num">{i + 1}</span>
@@ -278,11 +309,16 @@ function RoomColumn({ invite, big }: { invite: InviteState; big: boolean }): Rea
   const { state, code } = invite.room;
   const lost = state === 'lost';
   return (
-    <div className={big ? 'hs-room hs-room--big' : 'hs-room'} aria-busy={state === 'creating' || undefined}>
+    <div
+      className={big ? 'hs-room hs-room--big' : 'hs-room'}
+      aria-busy={state === 'creating' || undefined}
+    >
       <h2 className={big ? 'hs-h3' : 'hs-invite__h4'}>{t('roomTitle')}</h2>
       {big && <Space h={4} />}
       {/* beside the QR on the phone the column is narrow: the short words there */}
-      <p className="hs-meta">{lost ? t(big ? 'serverLostTitle' : 'roomNoConnection') : t('roomCaption')}</p>
+      <p className="hs-meta">
+        {lost ? t(big ? 'serverLostTitle' : 'roomNoConnection') : t('roomCaption')}
+      </p>
       <Space h={big ? 12 : 6} />
       {lost ? (
         <Pill size="sm" testId="retry-server-btn" onClick={() => session.retryServer()}>
@@ -321,7 +357,7 @@ function RoomColumn({ invite, big }: { invite: InviteState; big: boolean }): Rea
 }
 
 /** One part lost (the other is up): it says so in its own place, and Try again remakes only it. */
-function PartLost({ onRetry }: { onRetry: () => void }): ReactElement {
+export function PartLost({ onRetry }: { onRetry: () => void }): ReactElement {
   const t = useT();
   return (
     <CodesBox
@@ -335,7 +371,7 @@ function PartLost({ onRetry }: { onRetry: () => void }): ReactElement {
   );
 }
 
-function CodesBox({
+export function CodesBox({
   testId,
   title,
   desc,
@@ -344,7 +380,8 @@ function CodesBox({
   onAction,
 }: {
   testId: string;
-  title: string;
+  /** none for the quiet box of the desktop home after a session ("New codes") */
+  title?: string;
   desc: ReactNode;
   action: string;
   actionTestId: string;
@@ -352,7 +389,7 @@ function CodesBox({
 }): ReactElement {
   return (
     <div className="hs-codesbox" data-testid={testId}>
-      <h2 className="hs-h3">{title}</h2>
+      {title && <h2 className="hs-h3">{title}</h2>}
       <p className="hs-meta">{desc}</p>
       <Pill variant="primary" testId={actionTestId} onClick={onAction}>
         {action}

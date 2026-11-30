@@ -19,12 +19,16 @@ import {
   Collapsible,
   Glyph,
   Held,
+  useDesktop,
+  useMediaQuery,
 } from '../ui';
+import { HomeInvite } from './HomeInvite';
+import { codesBlockState } from '../../store/inviteSlice';
 import { WordPicker } from '../components/WordPicker';
 import { LinkField } from '../components/LinkField';
 import { Scanner } from '../components/Scanner';
 import { loadRecentDevices, deviceLabel, forgetDevice } from '../recentDevices';
-import { useAppDispatch } from '../../store/hooks';
+import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { historyActions } from '../../store/historySlice';
 import type { PinEntry } from '../../core/keystore';
 import type { ParsedLink } from '../../core/link/link';
@@ -35,7 +39,9 @@ type Entry = 'code' | 'link' | 'words' | 'scan' | 'reconnect';
 /**
  * The idle home: the title, Max privacy / Reliable, the block that joins somebody else's invite — in
  * this order: the room code, the link, the code words, the scanner — then "Invite someone" (the
- * Invite screen: screens/InviteScreen.tsx), Reconnect (only with a paired device) and About. Every
+ * Invite screen: screens/InviteScreen.tsx), Reconnect (only with a paired device) and About. On a
+ * computer (`useDesktop`) the same parts make the desktop home instead (DesktopHome below): no
+ * "Invite someone", the codes themselves beside the join block (HomeInvite). Every
  * action calls the coordinator (`useSession()`), which moves the FSM off `idle` and hands the screen
  * to the router.
  *
@@ -55,6 +61,10 @@ export function HomeScreen(): ReactElement {
   const session = useSession();
   const t = useT();
   const busy = useContext(ScreenBusy);
+  const desktop = useDesktop();
+  // Somebody came through this page's own codes (the desktop home holds them): the whole home is held,
+  // with no Cancel of ours — the attempt is theirs.
+  const engaged = useAppSelector((s) => s.invite.engaged);
   const [panel, setPanel] = useState<'none' | 'words' | 'scan'>('none');
   const [entry, setEntry] = useState<Entry | null>(null);
   // Remounting the entry parts is how "back as it was" empties them (the code, the link, the words).
@@ -67,7 +77,7 @@ export function HomeScreen(): ReactElement {
 
   // The one live Cancel while held: the entry's own, or the link field's for a link that came from
   // the address bar (no entry of ours). Reconnect has none: its wait screen has Back.
-  const live: Entry | null = busy ? (entry ?? 'link') : null;
+  const live: Entry | null = busy && !engaged ? (entry ?? 'link') : null;
 
   const cancel = (): void => {
     session.cancelAttempt();
@@ -81,15 +91,8 @@ export function HomeScreen(): ReactElement {
     void session.joinLinkSession(link.rendezvous, link.secret, method);
   };
 
-  return (
-    <Screen holdSelf>
-      <Held>
-        <h1 className="hs-h1">{t('homeTitle')}</h1>
-        <Space h={32} />
-        <ModeControl />
-      </Held>
-      <Space h={10} />
-
+  const codeAndLink = (
+    <>
       <div key={`code-${generation}`}>
         <CodeEntry
           cancelLive={live === 'code'}
@@ -109,54 +112,191 @@ export function HomeScreen(): ReactElement {
         />
       </div>
       <Space h={6} />
+    </>
+  );
 
-      {panel === 'words' ? (
-        <div key={`words-${generation}`}>
-          <WordPicker
-            onComplete={(words) => {
-              setEntry('words');
-              void session.joinWordsSession(words);
-            }}
-          />
-          <PanelCancel live={live === 'words'} onClick={live === 'words' ? cancel : () => setPanel('none')} testId="words-cancel-btn" />
-        </div>
+  const words = (
+    <div key={`words-${generation}`}>
+      <WordPicker
+        onComplete={(w) => {
+          setEntry('words');
+          void session.joinWordsSession(w);
+        }}
+      />
+      <PanelCancel
+        live={live === 'words'}
+        onClick={live === 'words' ? cancel : () => setPanel('none')}
+        testId="words-cancel-btn"
+      />
+    </div>
+  );
+  const wordsBtn = (
+    <Held>
+      <Pill block testId="enter-words-btn" onClick={() => setPanel('words')}>
+        {t('orWords')}
+      </Pill>
+    </Held>
+  );
+  const scan = (
+    <div className={desktop ? 'hs-scan--desk' : undefined}>
+      <Held>
+        <Scanner onLink={(link) => joinLink(link, 'qr')} />
+      </Held>
+      <PanelCancel
+        live={live === 'scan'}
+        onClick={live === 'scan' ? cancel : () => setPanel('none')}
+        testId="scan-cancel-btn"
+      />
+    </div>
+  );
+  const scanBtn = (
+    <Held>
+      <Pill block testId="scan-qr-btn" onClick={() => setPanel('scan')}>
+        <Glyph name="scan" size={18} />
+        {t('scanQr')}
+      </Pill>
+    </Held>
+  );
+  const onReconnect = (id: string): void => {
+    setEntry('reconnect');
+    void session.reconnectTo(id);
+  };
+
+  if (desktop) {
+    // "Enter code words" and "Scan a QR code" share a row; the one opened takes the whole width in
+    // its place, the other keeps its half.
+    const methods =
+      panel === 'words' ? (
+        <>
+          {words}
+          <Space h={10} />
+          <div className="hs-halfslot">{scanBtn}</div>
+        </>
+      ) : panel === 'scan' ? (
+        <>
+          <div className="hs-halfslot">{wordsBtn}</div>
+          <Space h={10} />
+          {scan}
+        </>
       ) : (
-        <Held>
-          <Pill block testId="enter-words-btn" onClick={() => setPanel('words')}>
-            {t('orWords')}
-          </Pill>
-        </Held>
-      )}
+        <div className="hs-halves">
+          {wordsBtn}
+          {scanBtn}
+        </div>
+      );
+    return (
+      <DesktopHome
+        join={
+          <>
+            {codeAndLink}
+            {methods}
+          </>
+        }
+        onReconnect={onReconnect}
+      />
+    );
+  }
+
+  return (
+    <Screen holdSelf>
+      <Held>
+        <h1 className="hs-h1">{t('homeTitle')}</h1>
+        <Space h={32} />
+        <ModeControl />
+      </Held>
       <Space h={10} />
-      {panel === 'scan' ? (
-        <div>
-          <Held>
-            <Scanner onLink={(link) => joinLink(link, 'qr')} />
-          </Held>
-          <PanelCancel live={live === 'scan'} onClick={live === 'scan' ? cancel : () => setPanel('none')} testId="scan-cancel-btn" />
-        </div>
-      ) : (
-        <Held>
-          <Pill block testId="scan-qr-btn" onClick={() => setPanel('scan')}>
-            <Glyph name="scan" size={18} />
-            {t('scanQr')}
-          </Pill>
-        </Held>
-      )}
+      {codeAndLink}
+      {panel === 'words' ? words : wordsBtn}
+      <Space h={10} />
+      {panel === 'scan' ? scan : scanBtn}
 
       <Held>
         <Space h={32} />
         <Pill variant="primary" block testId="invite-btn" onClick={() => session.startInvite()}>
           {t('inviteBtn')}
         </Pill>
-        <PairedDevices
-          onReconnect={(id) => {
-            setEntry('reconnect');
-            void session.reconnectTo(id);
-          }}
-        />
+        <PairedDevices onReconnect={onReconnect} />
         <About />
       </Held>
+    </Screen>
+  );
+}
+
+/** Two columns from here (README § UI): below it the desktop home folds into one. */
+const TWO_COLUMNS = '(min-width: 960px)';
+
+/**
+ * The desktop home (boards HomeV2Desktop, HomeV2Desktop1024): the title and the mode over the two
+ * columns, Invite — the codes, made by themselves (HomeInvite) — and Join; then Reconnect with the
+ * devices in the same two columns, and the quiet About in three. Folded (a narrow window): Join, then
+ * Invite in the Invite screen's compact layout, then Reconnect and About, one column.
+ *
+ * Held as the phone's home is, part by part. While somebody comes through the codes (`engaged`) every
+ * part is held, Cancel included; an entry from the Join column keeps its own Cancel live. With the
+ * server lost for the codes (`lost`, board HomeV2OfflineDesktop) the join block and Reconnect take the
+ * disabled look as well: nothing on the page can reach the server until "Try again" does.
+ */
+function DesktopHome({
+  join,
+  onReconnect,
+}: {
+  join: ReactElement;
+  onReconnect: (pairingId: string) => void;
+}): ReactElement {
+  const t = useT();
+  const two = useMediaQuery(TWO_COLUMNS);
+  const offline = useAppSelector((s) => codesBlockState(s.invite) === 'lost');
+  const head = (
+    <Held>
+      <div className="hs-home__head">
+        <h1 className="hs-h1">{t('homeTitle')}</h1>
+        {!two && <Space h={32} />}
+        <ModeControl />
+      </div>
+    </Held>
+  );
+  const invite = (
+    <Held>
+      <HomeInvite folded={!two} />
+    </Held>
+  );
+  const joinCol = (
+    <div className="hs-home__join" data-testid="home-join">
+      <Held>
+        <h2 className="hs-h3">{t('joinTitle')}</h2>
+      </Held>
+      <Space h={40} />
+      {/* not <Held>: that is inert whenever the home is held, and the entry's live Cancel is in here */}
+      <div className={offline ? 'hs-held' : undefined} inert={offline}>
+        {join}
+      </div>
+    </div>
+  );
+  return (
+    <Screen holdSelf testId="home">
+      <div className="hs-home">
+        {head}
+        <div className="hs-home__gap" aria-hidden="true" />
+        {two ? (
+          <div className="hs-home__cols">
+            {invite}
+            {joinCol}
+          </div>
+        ) : (
+          <>
+            {joinCol}
+            <Space h={48} />
+            {invite}
+          </>
+        )}
+        <Held on={offline}>
+          <Space h={48} />
+          <PairedDevices onReconnect={onReconnect} desk columns={two} />
+        </Held>
+        <Held>
+          <About desk columns={two} />
+        </Held>
+      </div>
     </Screen>
   );
 }
@@ -238,7 +378,10 @@ function CodeEntry({
         {/* Join and Cancel share one slot as wide as the wider of the two, so the field keeps its
             width when Cancel takes Join's place; the one not in use is hidden and unreachable. */}
         <div className="hs-slot">
-          <div className={cancelLive ? 'hs-slot__off' : undefined} aria-hidden={cancelLive || undefined}>
+          <div
+            className={cancelLive ? 'hs-slot__off' : undefined}
+            aria-hidden={cancelLive || undefined}
+          >
             <Held inline on={cancelLive}>
               <Pill
                 type="submit"
@@ -270,7 +413,16 @@ function CodeEntry({
  * same rendezvous from the pairing secret and meet there. Nothing to type. The section exists only
  * once a device has been pinned — no title and no empty state without one.
  */
-function PairedDevices({ onReconnect }: { onReconnect: (pairingId: string) => void }): ReactElement | null {
+function PairedDevices({
+  onReconnect,
+  desk,
+  columns,
+}: {
+  onReconnect: (pairingId: string) => void;
+  /** the desktop home: a section of the page (its spacing set by the page), the devices in `columns` */
+  desk?: boolean;
+  columns?: boolean;
+}): ReactElement | null {
   const session = useSession();
   const t = useT();
   const dispatch = useAppDispatch();
@@ -301,38 +453,49 @@ function PairedDevices({ onReconnect }: { onReconnect: (pairingId: string) => vo
   if (devices.length === 0) return null;
   return (
     <div data-testid="reconnect-section">
-      <Space h={40} />
-      <h3 className="hs-h3">{t('reconnectSection')}</h3>
+      {!desk && <Space h={40} />}
+      {desk ? (
+        <h2 className="hs-h3">{t('reconnectSection')}</h2>
+      ) : (
+        <h3 className="hs-h3">{t('reconnectSection')}</h3>
+      )}
       <Space h={8} />
-      {devices.map((d, i) => {
-        const label = deviceLabel(d);
-        return (
-          <div key={d.pairingId} className="hs-device">
-            <div className="hs-device__body">
-              <div className="hs-device__label">{label}</div>
-              <span className="hs-device__fp">{d.peerPublicKey.slice(0, 16)}…</span>
+      <div className={columns ? 'hs-devices hs-devices--cols' : 'hs-devices'}>
+        {devices.map((d, i) => {
+          const label = deviceLabel(d);
+          return (
+            <div key={d.pairingId} className="hs-device">
+              <div className="hs-device__body">
+                <div className="hs-device__label">{label}</div>
+                <span className="hs-device__fp">{d.peerPublicKey.slice(0, 16)}…</span>
+              </div>
+              <Pill
+                size="sm"
+                testId={i === 0 ? 'reconnect-btn' : undefined}
+                onClick={() => onReconnect(d.pairingId)}
+              >
+                {t('reconnectAction')}
+              </Pill>
+              <IconButton
+                glyph="x"
+                label={`${t('forgetDevice')} ${label}`}
+                className="hs-iconbtn--edge"
+                onClick={() => onForgetOne(d)}
+              />
             </div>
-            <Pill
-              size="sm"
-              testId={i === 0 ? 'reconnect-btn' : undefined}
-              onClick={() => onReconnect(d.pairingId)}
-            >
-              {t('reconnectAction')}
-            </Pill>
-            <IconButton
-              glyph="x"
-              label={`${t('forgetDevice')} ${label}`}
-              className="hs-iconbtn--edge"
-              onClick={() => onForgetOne(d)}
-            />
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
       <Space h={4} />
       {/* One tap used to wipe every pin at once (and a stray one did, on the iPhone simulator):
           the row now asks first, in place — no dialog. Cancel takes the focus, the safe default. */}
       {confirmForget ? (
-        <div className="hs-confirm" role="group" aria-label={t('forgetPins')} data-testid="forget-confirm">
+        <div
+          className="hs-confirm"
+          role="group"
+          aria-label={t('forgetPins')}
+          data-testid="forget-confirm"
+        >
           <p className="hs-p">{t('forgetConfirm')}</p>
           <div className="hs-confirm__actions">
             <Pill
@@ -346,7 +509,12 @@ function PairedDevices({ onReconnect }: { onReconnect: (pairingId: string) => vo
             >
               {t('forgetConfirmBtn')}
             </Pill>
-            <Pill size="sm" autoFocus testId="forget-cancel-btn" onClick={() => setConfirmForget(false)}>
+            <Pill
+              size="sm"
+              autoFocus
+              testId="forget-cancel-btn"
+              onClick={() => setConfirmForget(false)}
+            >
               {t('cancel')}
             </Pill>
           </div>
@@ -356,17 +524,20 @@ function PairedDevices({ onReconnect }: { onReconnect: (pairingId: string) => vo
           {t('forgetPins')}
         </TextLink>
       )}
+      {desk && <Space h={32} />}
     </div>
   );
 }
 
-function About(): ReactElement {
+/**
+ * "About privacy and security". On the desktop home (`desk`) a quiet footer under a rule — the title
+ * small and muted, the items in three columns (`columns`) — since the codes and the join block are the
+ * page there; on a phone a section after Reconnect.
+ */
+function About({ desk, columns }: { desk?: boolean; columns?: boolean }): ReactElement {
   const t = useT();
-  return (
+  const items = (
     <>
-      <Space h={40} />
-      <h3 className="hs-h3">{t('aboutTitle')}</h3>
-      <Space h={8} />
       <Collapsible title={t('aboutMaxTitle')}>
         <p>{t('privacyDesc')}</p>
         <p>{t('privacyDescReliable')}</p>
@@ -387,6 +558,25 @@ function About(): ReactElement {
       <Collapsible title={t('aboutReconnectTitle')}>
         <p>{t('aboutReconnectBody')}</p>
       </Collapsible>
+    </>
+  );
+  if (desk) {
+    return (
+      <div className="hs-about--quiet" data-testid="home-about">
+        <div className="hs-rule" aria-hidden="true" />
+        <Space h={20} />
+        <h2 className="hs-about__title">{t('aboutTitle')}</h2>
+        <Space h={4} />
+        <div className={columns ? 'hs-about__cols' : undefined}>{items}</div>
+      </div>
+    );
+  }
+  return (
+    <>
+      <Space h={40} />
+      <h3 className="hs-h3">{t('aboutTitle')}</h3>
+      <Space h={8} />
+      {items}
     </>
   );
 }

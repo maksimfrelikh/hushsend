@@ -10,7 +10,9 @@ import { ScreenRouter } from './screens';
 import { NoWebRtcScreen } from './screens/FailedScreen';
 import { usePacedScreen } from './screens/usePacedScreen';
 import { webrtcAvailable } from '../core/webrtc/available';
-import { TopBar, StatusBeacon } from './ui';
+import { TopBar, StatusBeacon, Device } from './ui';
+import { deviceKind, type DeviceKind } from './platform';
+import { codesDue } from '../store/inviteSlice';
 import { Diagnostics } from './components/Diagnostics';
 import { historyActions } from '../store/historySlice';
 import { transferInFlight, transferWakeLock } from './wakeLock';
@@ -25,7 +27,10 @@ import { transferInFlight, transferWakeLock } from './wakeLock';
 export function App(): ReactElement {
   const dispatch = useAppDispatch();
   const store = useStore<RootState>();
-  const controller = useMemo(() => createInviteCoordinator(dispatch, store.getState), [dispatch, store]);
+  const controller = useMemo(
+    () => createInviteCoordinator(dispatch, store.getState),
+    [dispatch, store],
+  );
   useEffect(() => controller.boot(), [controller]);
 
   return (
@@ -48,21 +53,50 @@ function Shell(): ReactElement {
   // Asked once: without WebRTC no method can work, so the app is replaced by a page that says so
   // before anyone makes a link or joins one (docs/test-runs/2026-10-11.md).
   const [webrtc] = useState(webrtcAvailable);
+  // Asked once too (README § UI): a phone or a tablet, or a computer — the home and where the codes
+  // are made follow it for the life of the page.
+  const [device] = useState<DeviceKind>(deviceKind);
   const inverted =
     shown.kind === 'screen' && shown.status === 'failed' && reconnectOutcome === 'key-changed';
   return (
-    <div className={`hs-app${inverted ? ' hs-app--inverted' : ''}`}>
-      <TopBar />
-      <main className="hs-main wrap">{webrtc ? <ScreenRouter paced={paced} /> : <NoWebRtcScreen />}</main>
-      <Diagnostics />
-      <StatusBeacon />
-      <HistorySync />
-      <PrivacyModeSync />
-      <LinkFragmentJoin canJoin={webrtc} />
-      <PageHideGoodbye />
-      <WakeLockDuringTransfer />
-    </div>
+    <Device.Provider value={device}>
+      <div className={`hs-app${inverted ? ' hs-app--inverted' : ''}`} data-device={device}>
+        <TopBar />
+        <main className="hs-main wrap">
+          {webrtc ? <ScreenRouter paced={paced} /> : <NoWebRtcScreen />}
+        </main>
+        <Diagnostics />
+        <StatusBeacon />
+        <HistorySync />
+        <PrivacyModeSync />
+        <LinkFragmentJoin canJoin={webrtc} />
+        {webrtc && device === 'desktop' && <DesktopCodes />}
+        <PageHideGoodbye />
+        <WakeLockDuringTransfer />
+      </div>
+    </Device.Provider>
   );
+}
+
+/**
+ * The desktop home makes its codes by itself (README § Invite → the desktop home): whenever the page
+ * is idle with no code block — opened, or back home after a failure, a cancel or Back — the coordinator
+ * opens both waits, as "Invite someone" does on a phone. Not after a session that connected
+ * (`invite.wasConnected`, `codesDue`): new codes at that moment would tell the server when the session
+ * ended, so the home offers "New codes" instead. Not while a link opened with the page is about to be
+ * joined (LinkFragmentJoin, above, takes it; this effect runs after its, and the fragment is read here
+ * too in case the order ever changes). `startInvite` is itself a no-op while codes are open or a
+ * session runs, so this never makes a second set. Renders nothing.
+ */
+function DesktopCodes(): null {
+  const session = useSession();
+  const due = useAppSelector((s) => codesDue(s.invite, s.connection.status));
+  useEffect(() => {
+    if (!due) return;
+    if (parseLink(window.location.hash)) return;
+    session.startInvite();
+  }, [due, session]);
+  return null;
 }
 
 /**

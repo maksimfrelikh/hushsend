@@ -2,12 +2,13 @@ import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createLink, fragmentOf, joinByLinkField } from './helpers';
+import { codesView, createLink, fragmentOf, joinByLinkField } from './helpers';
 
 /**
  * Step-5b "link" / "qr" methods, end to end through two Chromium tabs:
- *   - A taps "Invite someone" → the invite (README § Invite) is made under a PUBLIC high-entropy
- *     128-bit TOKEN (unguessable, NOT the 4-digit room) and A's Invite screen shows a one-time link
+ *   - A's codes (the home made them on load — this is a computer; a phone taps "Invite someone") → the
+ *     invite (README § Invite) is made under a PUBLIC high-entropy 128-bit TOKEN (unguessable, NOT
+ *     the 4-digit room) and A's codes show a one-time link
  *     `<origin>/#<token>.<S>` (S = high-entropy CSPRNG secret in the fragment) and its QR.
  *   - B OPENS the link → the page-load handler reads the fragment, SCRUBS it from the URL, and joins
  *     with only the token; S stays local. WebRTC brings up the DataChannel, then a channel-bound
@@ -228,7 +229,7 @@ test('link opened into an ALREADY-OPEN home tab (same document, only the fragmen
   const link = await createLink(sender, 'link');
 
   const receiver = await openJoiner(context);
-  await expect(receiver.getByTestId('invite-btn')).toBeVisible();
+  await expect(receiver.getByTestId('room-sas-input')).toBeVisible(); // the home (with its own codes on a computer)
   await receiver.evaluate(() => {
     (window as unknown as { __sameDocument: boolean }).__sameDocument = true;
   });
@@ -282,5 +283,5 @@ test('a link opened into a tab with a LIVE channel is dropped (scrubbed), never 
   await receiver.waitForTimeout(1500);
   await expect(receiver.getByTestId('status')).toHaveText('connected');
   await expect(other.getByTestId('status')).toHaveText('idle'); // nobody came to the second link
-  await expect(other.getByTestId('invite')).toBeVisible();
+  await expect(await codesView(other)).toBeVisible();
 });
