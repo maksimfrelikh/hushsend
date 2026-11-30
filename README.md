@@ -148,12 +148,12 @@ light/dark, the designed screen set (English only for now; the RU table is kept,
 hidden), and the deployment are built and live. **557 vitest tests** (2026-11-29, with the invite core and its review fixes —
 § Invite — one link and one set of words for one receiver; the client; the signaling
 server's own run in its repository) and a
-Playwright e2e suite — **69 cases per engine: 68 run on chromium, 64 on firefox, 63 on webkit** (2026-11-23) (the
-silent-peer case needs CDP, and the two straight-into-Downloads cases apply only where the stream path
-does — desktop Chromium; the two site-storage cases skip on Playwright's WebKit, whose storage cannot
-write; plus 2 opt-in cases everywhere, the size ladder and the two-STUN cross-check), plus a 5-case
-phone profile and 5 cross-engine pairs — cover the protocol paths; the axe
-gate (`npm run test:a11y`, 152 checks) and the screenshot gate (`npm run visual`, 207 checks — on the
+Playwright e2e suite — **123 cases per engine: 121 run on chromium, 117 on firefox, 117 on webkit**
+(2026-11-30; the silent-peer case needs CDP and the two straight-into-Downloads cases apply only where
+the stream path does — desktop Chromium; the two site-storage cases skip on Playwright's WebKit, whose
+storage cannot write; on Firefox the two-STUN cross-check finds no srflx on loopback and the
+owner-ended room by the link is a race its ICE can win; plus the opt-in size ladder everywhere), plus a 5-case phone profile and 5 cross-engine pairs — cover the protocol paths; the axe
+gate (`npm run test:a11y`, 233 checks) and the screenshot gate (`npm run visual`, 261 checks — on the
 deploy host, whose renders the baselines are) cover the screens. The counts were re-run 2026-11-23
 on the owner's Mac, on the Vite 8 / Vitest 5 / Playwright 1.65 toolchain, with the one-fingerprint
 rule, the in-place "Retry with relay" and the fixes of its two reviews in (vitest 507 of 507; e2e 204
@@ -170,9 +170,12 @@ skipped, the phone profile 5 of 5; after the second round (the link-only rule, t
 rooms) vitest 575 of 575, chromium 94 passed and 2 skipped, the phone profile 5 of 5; with the
 desktop home (2026-11-30) vitest 580 of 580, chromium 108 passed and 2 skipped, the phone profile 5 of
 5; after its review fixes the same day vitest 587 of 587, chromium 121 passed and 2 skipped, the
-phone profile 5 of 5. The axe and screenshot gates were not re-run — their scenes still describe the old home, Share and
-words screens, and on their desktop Chromium the home is now the desktop one (with no signaling
-server there its codes read `lost`); they are rewritten with the screenshot baselines in a later stage.
+phone profile 5 of 5. With the gates rewritten for the new home (2026-11-30,
+[run](docs/test-runs/2026-11-30.md)): on the owner's Mac vitest 587 of 587, axe 233 of 233, the e2e
+chromium 121 passed and 2 skipped, firefox 117 and 6, webkit 117 and 6, the phone profile 5 of 5 and
+the cross-engine pairs 5 of 5, none failed; the screenshot gate on the deploy host 261 of 261 (the 138
+baselines of the screens after the home unchanged, 114 recorded there); on the CI runner the engine
+matrix green and the NAT suite six of six.
 Refresh them here whenever the suite grows.
 
 A second internal audit on **2026-09-12**, modelling a fully malicious signaling server rather than a
