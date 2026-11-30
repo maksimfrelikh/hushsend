@@ -138,6 +138,10 @@ hour per public IP, shared by every machine behind it; when they run out the fil
 checked) and the exit status is 2, never the ✗ and 1 of a real mismatch (until 2026-10-10 a spent limit
 printed ✗ for every file).
 
+**The live site is built from a branch and carries no attestation (since 2026-11-30).** It serves
+`home-v2`, so `--attest` reads ✗ for its changed files by construction; check it with `--manifest`
+as below (the CI run on the deployed commit: [the deploy](docs/test-runs/2026-11-30.md)).
+
 **Only `main` is attested.** CI runs on a push to `main` and on pull requests, and signs the
 provenance only for a push to `main` (`ci.yml`, *Attest build provenance*). A build deployed from
 any other branch — `home-v2`, for instance — therefore reads ✗ "NO signed provenance" under
@@ -171,9 +175,13 @@ be verified without a reference hash.
 
 **Feature-complete.** All four methods, the codeless reconnect, the mesh lobby, TURN, light/dark and
 the designed screen set (English only for now; the RU table is kept, the switch hidden) are built.
-**Live (checked 2026-11-30): `main`** — the home with a screen per method; the new home (one invite
-with the room beside it, the desktop home — § Invite — one link and one set of words for one
-receiver) is on branch `home-v2` and NOT deployed yet (§ Decisions, the new home). **587 vitest tests** (2026-11-30, re-run on `home-v2` with the desktop home and its review
+**Live since 2026-11-30: branch `home-v2`** — the new home (one invite with the room beside it, the
+desktop home — § Invite — one link and one set of words for one receiver), deployed by the owner's
+word: the frontend from `14c532c`, the signaling server from hush-signaling-server `50e4085`
+([the deploy](docs/test-runs/2026-11-30.md)). `main` stays the stable branch, untouched (`04ed768`,
+the home with a screen per method, served until that day); going back is § Deploy notes. NOT checked
+on the live new home: any real device (§ Phase G), and — at the time of writing — the independent CI
+build of the deployed commit (§ Verifying what you were served). **587 vitest tests** (2026-11-30, re-run on `home-v2` with the desktop home and its review
 fixes — § Invite — one link and one set of words for one receiver; the client; the signaling
 server's own run in its repository) and a
 Playwright e2e suite — **123 cases per engine: 121 run on chromium, 117 on firefox, 117 on webkit**
@@ -2705,7 +2713,7 @@ network, firewall, other services, secrets, deploy history — is described in t
 | | |
 |---|---|
 | OS / nginx / Node | Ubuntu 26.04.1 · nginx 1.28.3 · Node 26 LTS from NodeSource's `node_26.x` apt repo (`/usr/bin/node`; unattended-upgrades applies its releases — v26.13.0 on 2026-10-28; 24 before, 22 at the move) |
-| Frontend | build clone `/opt/hushsend` (root), built on the server by `bash /opt/hushsend/deploy/deploy-frontend.sh` → `/var/www/hushsend/dist` |
+| Frontend | build clone `/opt/hushsend` (root; on branch `home-v2` since 2026-11-30, `main` before), built on the server by `bash /opt/hushsend/deploy/deploy-frontend.sh` → `/var/www/hushsend/dist` |
 | nginx vhost | `/etc/nginx/sites-available/hushsend` from [`nginx.conf.example`](deploy/nginx.conf.example): static `dist/`, SPA fallback, `/ws` + `/health` → `127.0.0.1:8080` with `X-Real-IP`; security headers repeated in every location (verified 6/6 on HTML, JS and `.wasm`, 2026-09-17); `access_log off` everywhere; HTTP/2 on |
 | What the box records about a visitor (audited 2026-11-22) | nginx: no access line for this vhost, port 80 included (the redirect block logged until that day); a FAILED request lands in the shared `error.log` with the client address, kept 14 days. The signaling service prints its start-up line only (journald, one month). Both coturn containers run with Docker's log driver `none`. ufw logs BLOCKED packets with their source address (four weeks) — nothing a client sends to an open port. fail2ban reads nginx's access log, where this vhost writes nothing. |
 | TLS | the box's wildcard `*.frelikh.dev` (certbot DNS-01, Cloudflare plugin; issued on netcup 2026-10-17) |
@@ -2723,7 +2731,8 @@ previous one stays as `dist.old` until the smoke check passes, so a rollback is
 `mv dist dist.bad && mv dist.old dist`.
 
 The script pulls whatever branch the build clone has checked out (`git pull --ff-only`, no branch
-named), so the live site follows that branch: on 2026-11-30 it is `main`. Deploying another branch
+named), so the live site follows that branch: since 2026-11-30 both checkouts on the host —
+`/opt/hushsend` and `/var/www/hush-signaling-server` — are on `home-v2` (before: `main`). Deploying another branch
 means switching the clone to it first (`git -C /opt/hushsend fetch origin <branch> && git -C
 /opt/hushsend switch <branch>`, which tracks `origin/<branch>`), and back to `main` to return — a
 branch build is not attested (§ Verifying what you were served). The signaling server's checkout
@@ -2886,6 +2895,11 @@ Use [`nginx.conf.example`](deploy/nginx.conf.example) → `/etc/nginx/sites-avai
   `4006`; on the new home a computer's codes then read as refused. The knobs are in the signaling
   `.env` (hush-signaling-server, whose runbook also says which explicit values must go before the
   invite update); § Pre-launch review has the open question.
+- **Back to `main`** (the live site runs `home-v2` since 2026-11-30): switch `/opt/hushsend` to
+  `main` and run `deploy-frontend.sh` FIRST, then switch `/var/www/hush-signaling-server` to `main`
+  and run its `deploy/deploy.sh` — the reverse order leaves the new client on a server without
+  invites, whose codes then read as refused. The raised limits in the signaling `.env` may stay
+  (hush-signaling-server's runbook, its section 2.1).
 - **Second app (hushclip):** the same signaling server serves it (distinguished by `?app=`); add an
   analogous nginx site (own cert + `dist/`, same `/ws` proxy) when its frontend exists — see the
   footer of `nginx.conf.example`.
