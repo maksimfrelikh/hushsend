@@ -83,7 +83,8 @@ function Shell(): ReactElement {
  * is idle with no code block — opened, or back home after a failure, a cancel or Back — the coordinator
  * opens both waits, as "Invite someone" does on a phone. Not after a session that connected
  * (`invite.wasConnected`, `codesDue`): new codes at that moment would tell the server when the session
- * ended, so the home offers "New codes" instead. Not while a link opened with the page is about to be
+ * ended, so the home offers "New codes" instead. Not while the page is hidden (a background or
+ * prerendered tab makes them when shown). Not while a link opened with the page is about to be
  * joined (LinkFragmentJoin, above, takes it; this effect runs after its, and the fragment is read here
  * too in case the order ever changes). `startInvite` is itself a no-op while codes are open or a
  * session runs, so this never makes a second set. Renders nothing.
@@ -91,11 +92,19 @@ function Shell(): ReactElement {
 function DesktopCodes(): null {
   const session = useSession();
   const due = useAppSelector((s) => codesDue(s.invite, s.connection.status));
+  // Only a page somebody can see makes codes: a tab opened in the background or prerendered makes
+  // them when it is first shown. Codes already made stay when it is hidden.
+  const [visible, setVisible] = useState(() => document.visibilityState === 'visible');
   useEffect(() => {
-    if (!due) return;
+    const onChange = (): void => setVisible(document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', onChange);
+    return () => document.removeEventListener('visibilitychange', onChange);
+  }, []);
+  useEffect(() => {
+    if (!due || !visible) return;
     if (parseLink(window.location.hash)) return;
     session.startInvite();
-  }, [due, session]);
+  }, [due, visible, session]);
   return null;
 }
 

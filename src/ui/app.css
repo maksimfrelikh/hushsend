@@ -1018,11 +1018,14 @@
 }
 
 /* ---------- The desktop home (README § UI) ---------- */
-/* Two columns of 520 with 112 between them at 1440 (HomeV2Desktop: 1152 of content), narrower with 64
-   between them from 960 (HomeV2Desktop1024); below 960 one column — 520, and from 680 the Invite
-   tablet's 700, since the codes there take its layout. The gutter stays the kit's --gut throughout. */
+/* Two columns of 520 with 112 between them at 1440 (HomeV2Desktop: 1152 of content) and 64 at 1024
+   (HomeV2Desktop1024); from 1024 to 1280 — where the content reaches its 1152 and stops growing — the
+   gap and the QR follow the width in a straight line, so no column ever gets narrower as the window
+   gets wider. From 960 two columns; below, one — 520,
+   and from 680 the Invite tablet's 700, since the codes there take its layout. The gutter stays the
+   kit's --gut throughout. */
 .hs-main:has(.hs-home) {
-  --hs-home-gap: 64px;
+  --hs-home-gap: clamp(64px, calc(64px + (100vw - 1024px) * 3 / 16), 112px);
 }
 @media (min-width: 680px) {
   .hs-main:has(.hs-home) {
@@ -1037,7 +1040,6 @@
 }
 @media (min-width: 1200px) {
   .hs-main:has(.hs-home) {
-    --hs-home-gap: 112px;
     padding-top: 40px;
   }
 }
@@ -1077,13 +1079,8 @@
   gap: 24px;
 }
 .hs-qr--desk {
-  flex: 0 1 200px;
+  flex: 0 1 clamp(200px, calc(200px + (100vw - 1024px) / 8), 232px);
   min-width: 0;
-}
-@media (min-width: 1200px) {
-  .hs-qr--desk {
-    flex-basis: 232px;
-  }
 }
 .hs-dinvite__words {
   flex: none;
@@ -1130,6 +1127,15 @@
 }
 .hs-halfslot {
   width: calc(50% - 5px);
+}
+/* a window too narrow for both labels on one line each: one under the other, full width, as on a phone */
+@media (max-width: 479px) {
+  .hs-halves {
+    flex-direction: column;
+  }
+  .hs-halfslot {
+    width: 100%;
+  }
 }
 .hs-scan--desk {
   max-width: 320px;

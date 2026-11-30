@@ -169,7 +169,8 @@ STUN servers); after the review fixes (2026-11-30) vitest 572 of 572, chromium 8
 skipped, the phone profile 5 of 5; after the second round (the link-only rule, the owner-ended
 rooms) vitest 575 of 575, chromium 94 passed and 2 skipped, the phone profile 5 of 5; with the
 desktop home (2026-11-30) vitest 580 of 580, chromium 108 passed and 2 skipped, the phone profile 5 of
-5. The axe and screenshot gates were not re-run — their scenes still describe the old home, Share and
+5; after its review fixes the same day vitest 587 of 587, chromium 121 passed and 2 skipped, the
+phone profile 5 of 5. The axe and screenshot gates were not re-run — their scenes still describe the old home, Share and
 words screens, and on their desktop Chromium the home is now the desktop one (with no signaling
 server there its codes read `lost`); they are rewritten with the screenshot baselines in a later stage.
 Refresh them here whenever the suite grows.
@@ -1351,7 +1352,12 @@ Code: `SessionController.createInviteSession` and the invite section after the l
 - **Promotion.** An attempt through the invite promotes it in the controller's own stack
   (`hooks.onEngage`): the coordinator replays the legal chain into `connection` (`createStarted` →
   `roomReady`, as `words` or `link`) and the controller's own `pairingStarted` follows — no new FSM
-  state. The room is PAUSED meanwhile, not closed: its newcomers only update the cached roster, a
+  state. A guest that then goes silent would hold the creator on the Connecting screen until the
+  pairing's 120 s deadline (ten of them, twenty minutes), so while an attempt through the codes is
+  under way (`invite.engaged`) that screen has a quiet Cancel (`connecting-cancel-btn` →
+  `cancelAttempt`): the attempt ends as a failed one, counted, and the page is back on its codes, or
+  in the lobby if the room has somebody — on a phone and on a computer; an entry of the page's own
+  keeps the screen as it was. The room is PAUSED meanwhile, not closed: its newcomers only update the cached roster, a
   `pair-request` is answered `busy` (the refusal is in `onPairRequest`, through the hook), its own
   expiry or a lost socket changes only its part of the slice. Success closes it — destroyed and
   closed in the same call, before the invite's own socket closes (§ Signaling WS lifecycle); so does
@@ -1383,7 +1389,9 @@ Code: `SessionController.createInviteSession` and the invite section after the l
   app root; DEV `?pointer=coarse|fine` picks either on any engine). The desktop home has no "Invite
   someone" and no Invite screen: `DesktopCodes` (`App.tsx`) calls `startInvite()` whenever
   `codesDue` (`inviteSlice.ts`) holds — the page `idle` with no code block at all and the last session
-  NOT connected. So codes are made when the page opens, and again whenever the home comes back
+  NOT connected — and only while the page is visible (`document.visibilityState`: a tab opened in the
+  background or prerendered makes them when it is first shown; codes already made stay when it is
+  hidden). So codes are made when the page opens, and again whenever the home comes back
   without them after a failure, a cancel (Cancel while an entry is held), Back (the lobby, the
   reconnect wait) or "Back home"; `startInvite` is a no-op while codes are open or a session runs, and
   "New words" / "Start over" (`regenerate`, the coordinator's start-over) open the new invite in the
@@ -1402,8 +1410,16 @@ Code: `SessionController.createInviteSession` and the invite section after the l
   while there is no block and one is due, and while an entry from the join block is held after it
   closed the codes. Somebody coming through the codes holds the WHOLE home (both columns, no Cancel —
   the attempt is theirs); an entry from the join block holds it with that entry's Cancel live, and the
-  cancel brings the codes back by the rule above. With both parts `lost` the join block and Reconnect
-  are held too (board HomeV2OfflineDesktop) until "Try again" reaches the server. The server sees a
+  cancel brings the codes back by the rule above. With both parts `lost` because the server could not
+  be reached (`invite.lostBy` = `network`: the socket never opened, or closed with no code of the
+  server's — `serverUnreachable`) the join block and Reconnect are held too (board
+  HomeV2OfflineDesktop) until "Try again" reaches it. A create the server REFUSED (`lostBy` =
+  `server`: a 4xxx close — its create limit behind a shared address, no free rooms, a taken token
+  twice — or a server from before invites; `lostCause`) shows the same "Try again" box but leaves the
+  join block and Reconnect live: a join draws on another budget and may well work. "Forget pinned
+  devices" (`resetIdentity`) first closes both waits quietly (`destroy` before each close) and makes
+  no codes until the keystore is wiped (`invite.identityReset`), so a guest who came through the codes
+  in that window cannot pin a key after the wipe; then the codes come back by the rule above. The server sees a
   desktop page open as the two creates — the page itself came from the same box (§ Risk 3b) — and,
   in Max privacy, the network check runs with them (§ Network check). The layout: § UI.
 - **The screen.** On a phone `idle` shows the Invite screen while the code block (`codesBlockState`) is not
@@ -1435,16 +1451,22 @@ Code: `SessionController.createInviteSession` and the invite section after the l
   the mode to every controller, one network check per generation, the page's work once, `pagehide`,
   "New words" opening a new invite, Back emptying expired or lost codes, an entry after expiry, the
   compromised end, `wasConnected` and `codesDue` through a connection, its loss, a failure, a cancel
-  and an entry), over the hub in `src/core/testing/fakeTransport.ts`. End to end:
+  and an entry, `lostCause` and `serverUnreachable` for a lost socket and for refusals, Cancel of a
+  silent guest, "Forget pinned devices" closing the codes and holding new ones until the wipe), over
+  the hub in `src/core/testing/fakeTransport.ts`. End to end:
   `tests/e2e/invite.spec.ts` (the words and the link as one invite with one counter, the same codes
   after a failed attempt, the room's lobby ending the invite, a 1:1 success ending the room, Back,
   expiry and "New codes", `busy` from the room during an attempt — Back and its screen forced to a
-  phone with `pointer=coarse`), `tests/e2e/desktop.spec.ts` (the codes at load with no click and one
+  phone with `pointer=coarse`; a failed attempt back on the same codes, the room's lobby, a 1:1
+  success closing the room, the creator's screen held while a guest comes through, and Cancel of a
+  silent guest run as a phone AND as a computer), `tests/e2e/desktop.spec.ts` (the codes at load with no click and one
   generation of creates; a link at load joining with no create; "New codes" and no create after a
   session that connected — closed, or lost and "Back home"; new codes by themselves after a failed
   entry, a cancel and a dead link; `hashchange` closing the codes; `lost` holding the join block; a
-  Reconnect closing the codes; the whole home held, with and without a live Cancel; one generation
-  after "New words"; two columns and the folded order) and `tests/e2e/home.spec.ts`.
+  Reconnect closing the codes; the whole home held with a live Cancel; one generation after "New
+  words"; two columns and the folded order; creates refused with 4011 and a join by code that still
+  works; a tab opened hidden; "Forget pinned devices" with codes up; the join buttons stacked below
+  480; columns that only grow between the boards) and `tests/e2e/home.spec.ts`.
 
 ### Crypto
 
@@ -2452,13 +2474,17 @@ change travels live in the kit's own notes; its `README.md` is the consumer cont
   row of halves — the one opened takes the width in its place, the other keeps its half; the
   viewfinder is 320px wide); then Reconnect with its devices in the same two columns and, under a rule,
   About as a quiet footer (the title 16/600 muted, the items in three columns). From 1200 the 1440
-  board's geometry (112 between the columns, a 232px QR, 40 above the columns); from 960 to 1200 the
-  1024 board's (64, 200, 28, the page 24 from the top bar) — the gutter stays the kit's `--gut`, so at
-  1024 the columns are 17px narrower than the board's and the QR gives way to about 183px. Below 960
+  board's vertical rhythm (40 above the columns and from the top bar), below it the 1024 board's (28,
+  24); the gap between the columns and the QR follow the width in a straight line from the 1024
+  board's 64 and 200px at 1024 to the 1440 board's 112 and 232px at 1280, where the content reaches its
+  1152 and stops growing — so no column narrows as the window widens — and the gutter stays the kit's `--gut`, so at 1024 the columns are 17px narrower than
+  the board's and the QR gives way to about 183px (the mode's line then wraps to three lines, the board
+  shows two: the column and the 32px active mode title of the token, where the board draws 28). Below 960
   (two columns of the 1024 geometry stop holding the longest word beside a 160px QR and the two
   halves) the home folds into one column: Join, then Invite with the codes in the Invite screen's own
   layouts — the phone's below 680, the tablet's (700px) above — then Reconnect and About, one column
-  each. No board draws the folded home; it is built from the same parts. Every other screen keeps the
+  each; below 480, where the two labels no longer fit one line each, "Enter code words" and "Scan a
+  QR code" stand one under the other, full width, as on a phone. No board draws the folded home; it is built from the same parts. Every other screen keeps the
   520 column. Room
   lobby: the 4-digit code is the hero, Copy code, the roster ROWS are the tap targets, the busy reply is
   a one-time notice line above the roster (role=alert). Code words: read = five numbered mono words on

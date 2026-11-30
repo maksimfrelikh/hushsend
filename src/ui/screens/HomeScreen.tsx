@@ -23,7 +23,7 @@ import {
   useMediaQuery,
 } from '../ui';
 import { HomeInvite } from './HomeInvite';
-import { codesBlockState } from '../../store/inviteSlice';
+import { serverUnreachable } from '../../store/inviteSlice';
 import { WordPicker } from '../components/WordPicker';
 import { LinkField } from '../components/LinkField';
 import { Scanner } from '../components/Scanner';
@@ -233,8 +233,9 @@ const TWO_COLUMNS = '(min-width: 960px)';
  *
  * Held as the phone's home is, part by part. While somebody comes through the codes (`engaged`) every
  * part is held, Cancel included; an entry from the Join column keeps its own Cancel live. With the
- * server lost for the codes (`lost`, board HomeV2OfflineDesktop) the join block and Reconnect take the
- * disabled look as well: nothing on the page can reach the server until "Try again" does.
+ * server out of reach for the codes (`serverUnreachable`: lost sockets, not a refusal — board
+ * HomeV2OfflineDesktop) the join block and Reconnect take the disabled look as well: nothing on the
+ * page can reach the server until "Try again" does. A create the server refused leaves them live.
  */
 function DesktopHome({
   join,
@@ -245,7 +246,7 @@ function DesktopHome({
 }): ReactElement {
   const t = useT();
   const two = useMediaQuery(TWO_COLUMNS);
-  const offline = useAppSelector((s) => codesBlockState(s.invite) === 'lost');
+  const offline = useAppSelector((s) => serverUnreachable(s.invite));
   const head = (
     <Held>
       <div className="hs-home__head">

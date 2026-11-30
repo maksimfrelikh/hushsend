@@ -16,6 +16,10 @@ import type { PeerInfo } from '../types/protocol';
  * wider.
  */
 export type CodesState = 'none' | 'creating' | 'ready' | 'expired' | 'lost';
+/** Why a part is `lost`: `network` — its socket never opened or closed with no code of the server's
+ *  (1006 and the like); `server` — the server answered and refused it (a 4xxx close: the create
+ *  limit, no free rooms, a taken token twice, a server from before invites). */
+export type LostBy = 'network' | 'server';
 
 export interface InviteState {
   /** the invite: `link` = `<origin>/#<token>.<secret>`, `words` = [public word, 4 secret words] */
@@ -38,6 +42,11 @@ export interface InviteState {
    *  and "Back home", so a desktop home that comes back after a session does not make codes by itself
    *  — the server would learn from them when the session ended. */
   wasConnected: boolean;
+  /** why each part is `lost` (null while it is not) */
+  lostBy: { pair: LostBy | null; room: LostBy | null };
+  /** "Forget pinned devices" is wiping the keystore: the waits were closed for it, and no codes are
+   *  made until it is done (README § Invite → the desktop home). Kept by `reset` like `wasConnected`. */
+  identityReset: boolean;
 }
 
 const initialState: InviteState = {
@@ -48,6 +57,8 @@ const initialState: InviteState = {
   engaged: false,
   ownSession: false,
   wasConnected: false,
+  lostBy: { pair: null, room: null },
+  identityReset: false,
 };
 
 const slice = createSlice({
@@ -56,6 +67,7 @@ const slice = createSlice({
   reducers: {
     pairCreating(state) {
       state.pair = { state: 'creating', link: null, words: null };
+      state.lostBy.pair = null;
     },
     pairReady(state, action: PayloadAction<{ link: string; words: string[] }>) {
       state.pair = { state: 'ready', link: action.payload.link, words: action.payload.words };
@@ -65,9 +77,11 @@ const slice = createSlice({
     pairEnded(state, action: PayloadAction<Exclude<CodesState, 'creating' | 'ready'>>) {
       state.pair = { state: action.payload, link: null, words: null };
       state.engaged = false;
+      state.lostBy.pair = null;
     },
     roomCreating(state) {
       state.room = { state: 'creating', code: null, roster: [] };
+      state.lostBy.room = null;
     },
     roomReady(state, action: PayloadAction<{ code: string }>) {
       state.room.state = 'ready';
@@ -75,6 +89,7 @@ const slice = createSlice({
     },
     roomEnded(state, action: PayloadAction<Exclude<CodesState, 'creating' | 'ready'>>) {
       state.room = { state: action.payload, code: null, roster: [] };
+      state.lostBy.room = null;
     },
     rosterSet(state, action: PayloadAction<PeerInfo[]>) {
       state.room.roster = action.payload;
@@ -94,7 +109,19 @@ const slice = createSlice({
     wasConnected(state, action: PayloadAction<boolean>) {
       state.wasConnected = action.payload;
     },
-    reset: (state) => ({ ...initialState, wasConnected: state.wasConnected }),
+    /** Why a part that just went `lost` did (after its `pairEnded` / `roomEnded`). */
+    lostBy(state, action: PayloadAction<{ part: 'pair' | 'room'; by: LostBy }>) {
+      if (state[action.payload.part].state === 'lost')
+        state.lostBy[action.payload.part] = action.payload.by;
+    },
+    identityReset(state, action: PayloadAction<boolean>) {
+      state.identityReset = action.payload;
+    },
+    reset: (state) => ({
+      ...initialState,
+      wasConnected: state.wasConnected,
+      identityReset: state.identityReset,
+    }),
   },
   extraReducers: (builder) => {
     builder.addCase(connectionActions.connectionEstablished, (state) => {
@@ -123,7 +150,24 @@ export function codesBlockState(invite: InviteState): CodesState {
  * that reached `connected`: then the home offers "New codes" and waits for the tap.
  */
 export function codesDue(invite: InviteState, status: ConnectionStatus): boolean {
-  return status === 'idle' && codesBlockState(invite) === 'none' && !invite.wasConnected;
+  return (
+    status === 'idle' &&
+    codesBlockState(invite) === 'none' &&
+    !invite.wasConnected &&
+    !invite.identityReset
+  );
+}
+
+/**
+ * The server cannot be reached at all: the block is `lost` and every lost part lost its socket, not
+ * a refusal. Only then is the desktop home's join block held (board HomeV2OfflineDesktop) — a create
+ * the server refused (its create limit behind a shared address, say) says nothing about a join,
+ * which draws on another budget and may well work.
+ */
+export function serverUnreachable(invite: InviteState): boolean {
+  if (codesBlockState(invite) !== 'lost') return false;
+  const parts = (['pair', 'room'] as const).filter((p) => invite[p].state === 'lost');
+  return parts.every((p) => invite.lostBy[p] !== 'server');
 }
 
 export const inviteActions = slice.actions;

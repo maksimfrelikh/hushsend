@@ -9,7 +9,6 @@ import {
   openInvite,
   pickWords,
   readInvite,
-  resetBoth,
   startReconnect,
 } from './helpers';
 
@@ -44,6 +43,15 @@ function socketsOf(page: Page): string[] {
   return urls;
 }
 const creates = (urls: string[]): string[] => urls.filter((u) => new URL(u).searchParams.get('create') === '1');
+
+/** A closes the channel; B, whose channel it was too, is told so and goes home from there. */
+async function closeBoth(a: Page, b: Page): Promise<void> {
+  await a.getByTestId('reset-btn').click();
+  await expect(a.getByTestId('status')).toHaveText('idle');
+  await expect(b.getByTestId('status')).toHaveText('failed', { timeout: 30_000 });
+  await b.getByTestId('reset-btn').click();
+  await expect(b.getByTestId('status')).toHaveText('idle');
+}
 
 /** Whether the element can be reached at all — false inside an `inert` part. */
 const reachable = (page: Page, testId: string): Promise<boolean> =>
@@ -186,7 +194,7 @@ test('Reconnect with the codes up closes them: their words then find no room', a
   await a.goto('/');
   await b.goto('/');
   await enrollViaSas(a, b);
-  await resetBoth(a, b);
+  await closeBoth(a, b);
   // Both connected before: no codes by themselves. A asks for them.
   await expect(a.getByTestId('codes-again')).toBeVisible();
   await a.getByTestId('new-codes-btn').click();
@@ -232,25 +240,6 @@ test('an entry from the join block holds the WHOLE home, its Cancel live; Cancel
   // A cancel is not a session that connected: new codes, by themselves.
   const again = await readInvite(page);
   expect(again.link).not.toBe(first.link);
-});
-
-test('somebody coming through the codes holds the whole home — with no Cancel at all', async ({ context }) => {
-  // The creator holds its open channel back (DEV `gateDelayMs`) and keeps the held screen up.
-  const a = await tab(context, '/?forceBlob=1&gateDelayMs=8000');
-  await a.evaluate(() => {
-    (window as unknown as { __HUSHSEND_SCREEN_HOLD_MS__: number }).__HUSHSEND_SCREEN_HOLD_MS__ = 1e9;
-  });
-  const codes = await openInvite(a);
-  const b = await tab(context);
-  await joinByLinkField(b, codes.link, 'type');
-  await expect(a.getByTestId('status')).toHaveText('pairing', { timeout: 30_000 });
-  await expect(a.getByTestId('home')).toBeVisible(); // the home it started from, held
-  for (const id of ['home-invite', 'room-sas-input', 'link-input', 'enter-words-btn', 'privacy-toggle']) {
-    expect(await reachable(a, id), id).toBe(false);
-  }
-  await expect(a.getByTestId('link-cancel-btn')).toHaveCount(0);
-  expect(await reachable(a, 'code-cancel-btn')).toBe(false);
-  await expect(a.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
 });
 
 test('"New words" after the words ran out makes one new set of codes — not two', async ({ context }) => {
@@ -303,4 +292,103 @@ test('a dead link from the address bar at load fails; "Back home" then makes cod
   await page.getByTestId('reset-btn').click();
   await readInvite(page);
   expect(creates(sockets)).toHaveLength(2);
+});
+
+test('creates refused by the server (its create limit): "Try again" in their place, and a join by code still works', async ({
+  context,
+}) => {
+  const other = await tab(context);
+  const { room } = await openInvite(other);
+  const a = await context.newPage();
+  await a.routeWebSocket(SIGNALING, (ws) => {
+    // as the server does: the socket opens, then the create is closed with its code
+    if (new URL(ws.url()).searchParams.get('create') === '1')
+      setTimeout(() => void ws.close({ code: 4011, reason: 'too many creates' }), 100);
+    else ws.connectToServer();
+  });
+  await a.goto('/');
+  await expect(a.getByTestId('codes-lost')).toBeVisible();
+  // A refusal is not an unreachable server: the join block and its budget are not the creates'.
+  expect(await reachable(a, 'room-sas-input')).toBe(true);
+  await joinSasRoom(a, room);
+  await expect(a.getByTestId('status')).toHaveText('awaitingPeer', { timeout: 30_000 });
+  await expect(a.getByTestId('lobby-roster')).toBeVisible();
+});
+
+test('a tab opened hidden makes no codes until it is shown; hiding it again keeps them', async ({ context }) => {
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    const w = window as unknown as { __hidden: boolean };
+    w.__hidden = true;
+    Object.defineProperty(document, 'visibilityState', { get: () => (w.__hidden ? 'hidden' : 'visible') });
+  });
+  const sockets = socketsOf(page);
+  await page.goto('/');
+  await expect(page.getByTestId('home-invite')).toBeVisible();
+  await page.waitForTimeout(1_500);
+  expect(creates(sockets)).toEqual([]);
+  const show = (hidden: boolean): Promise<void> =>
+    page.evaluate((h) => {
+      (window as unknown as { __hidden: boolean }).__hidden = h;
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+  await show(false);
+  const codes = await readInvite(page);
+  expect(creates(sockets)).toHaveLength(2);
+  await show(true);
+  await page.waitForTimeout(1_000);
+  expect(await readInvite(page)).toEqual(codes);
+  expect(creates(sockets)).toHaveLength(2);
+});
+
+test('"Forget pinned devices" with the codes up closes them first; new ones come after the wipe', async ({
+  browser,
+}) => {
+  const a = await (await browser.newContext()).newPage();
+  const b = await (await browser.newContext()).newPage();
+  await a.goto('/');
+  await b.goto('/');
+  await enrollViaSas(a, b);
+  await closeBoth(a, b);
+  await a.getByTestId('new-codes-btn').click();
+  const old = await readInvite(a);
+  await a.getByTestId('reset-identity-btn').click();
+  await a.getByTestId('forget-confirm-btn').click();
+  await expect(a.getByTestId('reconnect-section')).toHaveCount(0);
+  const fresh = await readInvite(a);
+  expect(fresh.link).not.toBe(old.link);
+  const c = await (await browser.newContext()).newPage();
+  await c.goto('/');
+  await joinSasRoom(c, old.room);
+  await expect(c.getByTestId('status')).toHaveText('failed', { timeout: 30_000 });
+  await expect(c.getByTestId('failure')).toContainText('Room not found or code expired');
+});
+
+test('a narrow window: the two join buttons one under the other below 480, side by side from 480', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto('/');
+  const at = async (id: string) => (await page.getByTestId(id).boundingBox())!;
+  let words = await at('enter-words-btn');
+  let scan = await at('scan-qr-btn');
+  expect(scan.y).toBeGreaterThanOrEqual(words.y + words.height);
+  expect(words.height).toBeLessThan(60); // one line
+  await page.setViewportSize({ width: 480, height: 800 });
+  await expect.poll(async () => (await at('scan-qr-btn')).y).toBe((await at('enter-words-btn')).y);
+  words = await at('enter-words-btn');
+  scan = await at('scan-qr-btn');
+  expect(words.height).toBeLessThan(60);
+  expect(scan.height).toBeLessThan(60);
+});
+
+test('between the two boards the columns only grow with the window', async ({ page }) => {
+  await page.goto('/');
+  await readInvite(page);
+  let last = 0;
+  for (const width of [960, 1024, 1100, 1199, 1200, 1280, 1300, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const w = (await page.getByTestId('home-invite').boundingBox())!.width;
+    expect(w, `${width}`).toBeGreaterThanOrEqual(last);
+    last = w;
+  }
+  expect(Math.round(last)).toBe(520);
 });

@@ -31,15 +31,38 @@ async function tab(context: BrowserContext, query = ''): Promise<Page> {
   return page;
 }
 
+/** The creator as a phone (the Invite screen) and as a computer (the codes on the home): the key
+ *  cases run in both. */
+const VIEWS = [
+  ['a phone', '&pointer=coarse'],
+  ['a computer', '&pointer=fine'],
+] as const;
+
+/** Every frame this page sends is dropped once its socket is open: it joins (by the URL) and then says
+ *  nothing more — a guest gone silent. */
+async function silent(page: Page): Promise<void> {
+  await page.routeWebSocket(new RegExp(`:${process.env.E2E_SIGNALING_PORT ?? '8080'}(/|\\?|$)`), (ws) => {
+    ws.connectToServer();
+    ws.onMessage(() => {
+      /* dropped */
+    });
+  });
+}
+
+/** Whether the element can be reached at all — false inside an `inert` part. */
+const reachable = (page: Page, testId: string): Promise<boolean> =>
+  page.getByTestId(testId).evaluate((el) => !el.closest('[inert]'));
+
 function wrong(words: string[]): string[] {
   // The right rendezvous (so the guess reaches the invite and CPace runs), a wrong secret.
   return [words[0], words[0], words[0], words[0], words[0]];
 }
 
-test('a wrong guess by the words: back on Invite with the SAME link, words and room, the counter at 1 — and the link then connects', async ({
+for (const [view, pointer] of VIEWS) {
+test(`a wrong guess by the words: back on the codes with the SAME link, words and room, the counter at 1 — and the link then connects (${view})`, async ({
   context,
 }) => {
-  const a = await tab(context);
+  const a = await tab(context, pointer);
   const codes = await openInvite(a);
 
   const b = await tab(context);
@@ -56,6 +79,7 @@ test('a wrong guess by the words: back on Invite with the SAME link, words and r
   await expect(a.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
   await expect(c.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
 });
+}
 
 test('a wrong secret by the link ends the invite as compromised: both names are gone', async ({ context }) => {
   const a = await tab(context);
@@ -80,10 +104,11 @@ test('a wrong secret by the link ends the invite as compromised: both names are 
   await expect(d.getByTestId('failure')).toContainText('Room not found or code expired');
 });
 
-test('somebody enters the room: the creator is in the lobby, and the invite is gone ("no room" by its words)', async ({
+for (const [view, pointer] of VIEWS) {
+test(`somebody enters the room: the creator is in the lobby, and the invite is gone ("no room" by its words) (${view})`, async ({
   context,
 }) => {
-  const a = await tab(context);
+  const a = await tab(context, pointer);
   const codes = await openInvite(a);
 
   const b = await tab(context);
@@ -100,9 +125,11 @@ test('somebody enters the room: the creator is in the lobby, and the invite is g
   await expect(c.getByTestId('failure')).toContainText('These words don’t work any more');
   await expect(a.getByTestId('status')).toHaveText('awaitingPeer'); // the lobby, undisturbed
 });
+}
 
-test('a 1:1 success by the link closes the room: its four digits then find nothing', async ({ context }) => {
-  const a = await tab(context);
+for (const [view, pointer] of VIEWS) {
+test(`a 1:1 success by the link closes the room: its four digits then find nothing (${view})`, async ({ context }) => {
+  const a = await tab(context, pointer);
   const codes = await openInvite(a);
   const b = await tab(context, codes.link.slice(codes.link.indexOf('#')));
   await expect(a.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
@@ -114,6 +141,7 @@ test('a 1:1 success by the link closes the room: its four digits then find nothi
   await expect(c.getByTestId('failure')).toContainText('Room not found or code expired');
   await expect(a.getByTestId('status')).toHaveText('connected');
 });
+}
 
 test('Back on Invite closes both: the room and the words find nothing; the next tap makes new codes (a phone)', async ({
   context,
@@ -262,4 +290,60 @@ test('a lobby member whose room went with the owner\'s 1:1 success reads "Room n
   await expect(a.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
   await expect(c.getByTestId('status')).toHaveText('failed', { timeout: 30_000 });
   await expect(c.getByRole('heading', { level: 2 })).toHaveText('Room not found or code expired');
+});
+
+for (const [view, pointer] of VIEWS) {
+  test(`somebody coming through the codes holds the creator's screen — with no Cancel of its own (${view})`, async ({
+    context,
+  }) => {
+    // The creator holds its open channel back (DEV `gateDelayMs`) and keeps the held screen up.
+    const a = await tab(context, `${pointer}&gateDelayMs=8000`);
+    await a.evaluate(() => {
+      (window as unknown as { __HUSHSEND_SCREEN_HOLD_MS__: number }).__HUSHSEND_SCREEN_HOLD_MS__ = 1e9;
+    });
+    const codes = await openInvite(a);
+    const b = await tab(context);
+    await joinByLinkField(b, codes.link, 'type');
+    await expect(a.getByTestId('status')).toHaveText('pairing', { timeout: 30_000 });
+    if (pointer === '&pointer=coarse') {
+      await expect(a.locator('section[data-testid="invite"][inert]')).toBeAttached();
+    } else {
+      await expect(a.getByTestId('home')).toBeVisible(); // the home it started from, held
+      for (const id of ['home-invite', 'room-sas-input', 'link-input', 'enter-words-btn', 'privacy-toggle']) {
+        expect(await reachable(a, id), id).toBe(false);
+      }
+      await expect(a.getByTestId('link-cancel-btn')).toHaveCount(0);
+      expect(await reachable(a, 'code-cancel-btn')).toBe(false);
+    }
+    await expect(a.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
+  });
+
+  test(`a guest gone silent after it came through the codes: Cancel on the Connecting screen, counted, the same codes (${view})`, async ({
+    context,
+  }) => {
+    const a = await tab(context, pointer);
+    const codes = await openInvite(a);
+    const b = await context.newPage();
+    await silent(b);
+    await b.goto('/?forceBlob=1');
+    await joinByLinkField(b, codes.link, 'type');
+    await expect(a.getByTestId('status')).toHaveText('pairing', { timeout: 30_000 });
+    await expect(a.getByTestId('connecting')).toBeVisible({ timeout: 10_000 });
+    await a.getByTestId('connecting-cancel-btn').click();
+    await expect(a.getByTestId('status')).toHaveText('idle');
+    await expect(a.getByTestId('invite-attempts')).toHaveText('1 / 10 failed attempts');
+    expect(await readInvite(a)).toEqual(codes);
+  });
+}
+
+test('an entry of our own keeps the Connecting screen without a Cancel', async ({ context }) => {
+  const a = await tab(context);
+  const codes = await openInvite(a);
+  const b = await context.newPage();
+  await silent(b);
+  await b.goto('/?forceBlob=1');
+  await joinByLinkField(b, codes.link, 'type');
+  // B's own entry: its Connecting screen (key agreement never ends — its frames go nowhere)
+  await expect(b.getByTestId('connecting')).toBeVisible({ timeout: 30_000 });
+  await expect(b.getByTestId('connecting-cancel-btn')).toHaveCount(0);
 });

@@ -45,8 +45,8 @@ vi.mock('../crypto/identity', async (orig) => ({
   getOrCreateIdentity: hoisted.getOrCreateIdentity,
 }));
 
-import { InviteCoordinator, INVITE_TTL_MS } from './InviteCoordinator';
-import { SessionController } from '../SessionController';
+import { InviteCoordinator, INVITE_TTL_MS, lostCause } from './InviteCoordinator';
+import { SessionController, INVITE_UNSUPPORTED_REASON } from '../SessionController';
 import { hub, resetTransport, type MockPeerConnection } from '../testing/fakeTransport';
 import { Keystore, MemoryKeystoreBackend } from '../keystore';
 import { parseLink } from '../link/link';
@@ -55,7 +55,12 @@ import connection, { connectionActions } from '../../store/connectionSlice';
 import transfer from '../../store/transferSlice';
 import history from '../../store/historySlice';
 import dev from '../../store/devSlice';
-import invite, { codesBlockState, codesDue, inviteActions } from '../../store/inviteSlice';
+import invite, {
+  codesBlockState,
+  codesDue,
+  inviteActions,
+  serverUnreachable,
+} from '../../store/inviteSlice';
 import type { PrivacyMode } from '../iceServers';
 
 const DIRECT = "couldn't connect directly (Max privacy)";
@@ -829,5 +834,99 @@ describe('whether the last session connected (the desktop home makes codes by it
     void p.co.joinRoomSession('1234');
     expect(p.inv().wasConnected).toBe(false);
     await settle();
+  });
+});
+
+describe('why the codes are lost: the server out of reach, or a refusal', () => {
+  it('lostCause: an application close is a refusal; no open, 1006 and the rest are the network', () => {
+    expect(lostCause('closed', 4011)).toBe('server');
+    expect(lostCause('closed', 4005)).toBe('server');
+    expect(lostCause('signaling connection failed', null)).toBe('network');
+    expect(lostCause('closed', 1006)).toBe('network');
+    expect(lostCause(INVITE_UNSUPPORTED_REASON, null)).toBe('server');
+  });
+
+  it('no server at all: both parts lost by the network — the join block is held', async () => {
+    hub.connectFail = true;
+    const p = page();
+    p.co.startInvite();
+    await settle();
+    expect(p.inv().lostBy).toEqual({ pair: 'network', room: 'network' });
+    expect(serverUnreachable(p.inv())).toBe(true);
+  });
+
+  it('both creates refused (the create limit, a taken token twice): lost, but the join stays live', async () => {
+    hub.refuseCreate = { kind: 'lobby', code: 4011, reason: 'too many creates' };
+    hub.tokenTaken = 2;
+    const p = page();
+    p.co.startInvite();
+    await settle();
+    expect(codesBlockState(p.inv())).toBe('lost');
+    expect(p.inv().lostBy).toEqual({ pair: 'server', room: 'server' });
+    expect(serverUnreachable(p.inv())).toBe(false);
+    // "Try again" makes them again, and the cause goes with the lost part
+    hub.refuseCreate = null;
+    p.co.retryServer();
+    await settle();
+    expect(p.inv().lostBy).toEqual({ pair: null, room: null });
+  });
+
+  it('a server from before invites refuses the invite: a refusal too', async () => {
+    hub.inviteUnsupported = true;
+    const p = page();
+    p.co.startInvite();
+    await settle();
+    expect(p.inv().pair.state).toBe('lost');
+    expect(p.inv().lostBy.pair).toBe('server');
+  });
+});
+
+describe('a guest that goes silent after it came through the codes', () => {
+  it('cancelAttempt (Cancel on the Connecting screen): counted, back to the same codes', async () => {
+    const p = await started();
+    const before = { link: p.inv().pair.link, code: p.inv().room.code };
+    await joinByWord(p); // the guest never opens its channel
+    expect(p.conn().status).toBe('pairing');
+    expect(p.inv().engaged).toBe(true);
+    p.co.cancelAttempt();
+    await settle();
+    expect(p.conn().status).toBe('idle');
+    expect(p.inv()).toMatchObject({
+      pair: { state: 'ready', link: before.link },
+      room: { state: 'ready', code: before.code },
+      attempts: { count: 1, max: 10 },
+      engaged: false,
+    });
+  });
+
+  it('with somebody in the room the cancel leads to the lobby', async () => {
+    const p = await started();
+    await joinByToken(p);
+    await joinRoom(p);
+    p.co.cancelAttempt();
+    await settle();
+    expect(p.conn()).toMatchObject({ status: 'awaitingPeer', method: 'room' });
+  });
+});
+
+describe('"Forget pinned devices" with the codes up', () => {
+  it('closes both waits first (destroy before close), makes no codes until the wipe is done', async () => {
+    const p = await started();
+    let done!: () => void;
+    const wipe = new Promise<void>((r) => (done = r));
+    const spy = vi.spyOn(p.internals.main, 'resetIdentity').mockImplementation(() => wipe);
+    const reset = p.co.resetIdentity();
+    destroyedThenClosed(p.pairId);
+    destroyedThenClosed(p.roomId);
+    expect(codesBlockState(p.inv())).toBe('none');
+    expect(p.inv().identityReset).toBe(true);
+    expect(codesDue(p.inv(), p.conn().status)).toBe(false);
+    p.co.startInvite(); // "New codes" in the window: nothing
+    expect(codesBlockState(p.inv())).toBe('none');
+    done();
+    await reset;
+    expect(spy).toHaveBeenCalledOnce();
+    expect(p.inv().identityReset).toBe(false);
+    expect(codesDue(p.inv(), p.conn().status)).toBe(true);
   });
 });

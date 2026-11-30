@@ -89,13 +89,13 @@ test.afterEach(async () => {
   await Promise.all(openContexts.splice(0).map((c) => c.close().catch(() => {})));
 });
 
-async function openTab(browser: Browser, rewrite?: Variant): Promise<Page> {
+async function openTab(browser: Browser, rewrite?: Variant, query = ''): Promise<Page> {
   const context = await browser.newContext({ baseURL: BASE });
   openContexts.push(context);
   const page = await context.newPage();
   await page.addInitScript(countOpenChannels);
   if (rewrite) await page.addInitScript(rewriteOutgoingDescriptions, rewrite);
-  await page.goto(`${BASE}/`);
+  await page.goto(`${BASE}/${query}`);
   return page;
 }
 
@@ -187,10 +187,11 @@ test('link · the joiner\'s description with a second fingerprint: the inviter e
  * Invite). Here a stranger knows only the public word, guesses the secret ones, and its description
  * names a second certificate.
  */
-test('words · a stranger with the public word, wrong secret words and a doctored description: one counted attempt, the same codes', async ({
+for (const [view, query] of [['a phone', '?pointer=coarse'], ['a computer', '?pointer=fine']] as const) {
+test(`words · a stranger with the public word, wrong secret words and a doctored description: one counted attempt, the same codes (${view})`, async ({
   browser,
 }) => {
-  const inviter = await openTab(browser);
+  const inviter = await openTab(browser, undefined, query);
   const stranger = await openTab(browser, 'honest-then-another');
   const codes = await openInvite(inviter);
   await pickWords(stranger, [codes.words[0], codes.words[0], codes.words[0], codes.words[0], codes.words[0]]);
@@ -208,6 +209,7 @@ test('words · a stranger with the public word, wrong secret words and a doctore
   await expect(inviter.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
   await expect(guest.getByTestId('status')).toHaveText('connected', { timeout: 60_000 });
 });
+}
 
 test('room · a description with a second fingerprint is refused: no SAS is ever shown', async ({ browser }) => {
   const receiver = await openTab(browser);

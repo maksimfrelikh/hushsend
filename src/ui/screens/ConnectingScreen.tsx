@@ -2,7 +2,7 @@ import { type ReactElement } from 'react';
 import { useSession } from '../SessionProvider';
 import { useAppSelector } from '../../store/hooks';
 import { useT } from '../prefs';
-import { Screen, Space, MeetDots, Pill } from '../ui';
+import { Screen, Space, MeetDots, Pill, TextLink } from '../ui';
 import type { Stage } from './pacing';
 import { NatWarning } from '../components/NatWarning';
 
@@ -22,6 +22,12 @@ import { NatWarning } from '../components/NatWarning';
  * Once the FSM has moved past `confirming` the screen is held (inert), so the pill cannot send a
  * reject into a settled session.
  *
+ * The other: somebody who came through this page's own codes (`invite.engaged`) can stall the attempt
+ * by going silent, and the pairing's deadline is 120 s — ten such guests would hold the creator here
+ * for twenty minutes. So the creator gets a quiet Cancel (`cancelAttempt`): the attempt ends as a
+ * failed one, counted, and the page is back on its codes (or in the lobby, if the room has somebody).
+ * An entry of our own keeps the screen as it was.
+ *
  * Privacy mode (step 6d): Max-privacy is STRICT — it never relays, so a direct ICE failure during
  * `pairing` is terminal and routes straight to the Failed screen (with "Retry with relay"), NOT a
  * relay-escalation offer here. So this screen has no relay UI.
@@ -32,6 +38,7 @@ export function ConnectingScreen({ stage }: { stage: Stage }): ReactElement {
   const method = useAppSelector((s) => s.connection.method);
   const sasRole = useAppSelector((s) => s.connection.sasRole);
   const readerWaiting = stage === 'confirming' && method === 'room' && sasRole === 'reader';
+  const guest = useAppSelector((s) => s.invite.engaged);
   const title =
     stage === 'creating'
       ? t('creatingTitle')
@@ -54,6 +61,16 @@ export function ConnectingScreen({ stage }: { stage: Stage }): ReactElement {
             <Pill block testId="sas-waiting-abort" onClick={() => session.confirmSas(false)}>
               {t('sasReaderAbort')}
             </Pill>
+          </div>
+        </>
+      )}
+      {guest && !readerWaiting && (
+        <>
+          <Space h={36} />
+          <div className="hs-connecting__actions">
+            <TextLink testId="connecting-cancel-btn" onClick={() => session.cancelAttempt()}>
+              {t('cancel')}
+            </TextLink>
           </div>
         </>
       )}

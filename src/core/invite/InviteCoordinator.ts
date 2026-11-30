@@ -2,12 +2,13 @@ import type { UnknownAction } from '@reduxjs/toolkit';
 import type { AppDispatch, RootState } from '../../store';
 import { connectionActions } from '../../store/connectionSlice';
 import { devActions } from '../../store/devSlice';
-import { inviteActions, type CodesState } from '../../store/inviteSlice';
+import { inviteActions, type CodesState, type LostBy } from '../../store/inviteSlice';
 import {
   SessionController,
   SharedIdentity,
   ATTEMPTS_REASON,
   WAIT_EXPIRED_REASON,
+  INVITE_UNSUPPORTED_REASON,
   natCheckUrlsForSession,
   type SessionHooks,
 } from '../SessionController';
@@ -22,6 +23,13 @@ import type { PeerInfo } from '../../types/protocol';
  * wait, with `destroy`, and not the server under it.
  */
 export const INVITE_TTL_MS = 600_000;
+
+/** Why a wait could not be made: the server refused it (an application close, 4000–4999, or a
+ *  server from before invites), or it was never reached (no open, 1006, any other close). */
+export function lostCause(reason: string, code: number | null): LostBy {
+  if (code !== null && code >= 4000 && code < 5000) return 'server';
+  return reason === INVITE_UNSUPPORTED_REASON ? 'server' : 'network';
+}
 
 /** Production ALWAYS uses INVITE_TTL_MS; DEV-only `?inviteTtlMs=N` (or `window.__HUSHSEND_INVITE_TTL_MS__`)
  *  shrinks it, like the sibling knobs in SessionController. Tree-shaken in production. */
@@ -105,6 +113,8 @@ export class InviteCoordinator {
   /** A create refused with 4012 `token taken` is tried once more, with a new token and new secrets. */
   private retriedTokenTaken = false;
   private booted = false;
+  /** "Forget pinned devices" is under way: no new codes until the keystore is wiped. */
+  private resettingIdentity = false;
 
   constructor(
     private readonly dispatch: AppDispatch,
@@ -130,7 +140,7 @@ export class InviteCoordinator {
    *  New codes are a new start: whether the last session connected stops mattering
    *  (`invite.wasConnected`, which keeps the desktop home from making codes by itself). */
   startInvite(): void {
-    if (this.pair || this.room || this.active !== this.main) return;
+    if (this.pair || this.room || this.active !== this.main || this.resettingIdentity) return;
     if (this.getState().connection.status !== 'idle') return;
     this.dispatch(inviteActions.wasConnected(false));
     this.generation += 1;
@@ -378,16 +388,18 @@ export class InviteCoordinator {
       void this.pair.ctrl.createInviteSession();
       return;
     }
-    this.closePair(
-      reason === WAIT_EXPIRED_REASON || reason === ATTEMPTS_REASON || code === 4010
-        ? 'expired'
-        : 'lost',
-    );
+    const expired = reason === WAIT_EXPIRED_REASON || reason === ATTEMPTS_REASON || code === 4010;
+    this.closePair(expired ? 'expired' : 'lost');
+    if (!expired)
+      this.dispatch(inviteActions.lostBy({ part: 'pair', by: lostCause(reason, code) }));
   }
 
   private onRoomFailed(child: Child, reason: string, code: number | null): void {
     if (child !== this.room || child.lens.mode !== 'waiting') return; // a lobby on screen fails as ever
-    this.closeRoom(reason === WAIT_EXPIRED_REASON || code === 4010 ? 'expired' : 'lost');
+    const expired = reason === WAIT_EXPIRED_REASON || code === 4010;
+    this.closeRoom(expired ? 'expired' : 'lost');
+    if (!expired)
+      this.dispatch(inviteActions.lostBy({ part: 'room', by: lostCause(reason, code) }));
   }
 
   /** A pairing authenticated: whatever else this page holds open goes, in the same call. */
@@ -601,8 +613,25 @@ export class InviteCoordinator {
   resetTransfer(): void {
     this.active.resetTransfer();
   }
-  resetIdentity(): Promise<void> {
-    return this.main.resetIdentity();
+  /**
+   * "Forget pinned devices": the keystore is wiped asynchronously, and a guest that came through the
+   * codes in that window could pin its key after the wipe. So the waits close first — quietly,
+   * `destroy` before each socket closes — no codes are made while the wipe runs
+   * (`invite.identityReset`), and they come back afterwards by the usual rule.
+   */
+  async resetIdentity(): Promise<void> {
+    this.resettingIdentity = true;
+    this.dispatch(inviteActions.identityReset(true));
+    if (this.active === this.main) {
+      this.closeWaits();
+      this.clearTtl();
+    }
+    try {
+      await this.main.resetIdentity();
+    } finally {
+      this.resettingIdentity = false;
+      this.dispatch(inviteActions.identityReset(false));
+    }
   }
 }
 
