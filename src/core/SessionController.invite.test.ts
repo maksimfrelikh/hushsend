@@ -176,8 +176,8 @@ describe('the invite: one room, two names, two secrets in reserve', () => {
     expect(a.internals.prs).toBeNull();
     expect(a.internals.linkSecret).toBeNull();
     // Neither secret reached the server.
-    const seen = JSON.stringify(hub.frames) + JSON.stringify([...hub.rooms.keys()]);
-    for (const w of words.slice(1)) expect(seen.includes(w)).toBe(false);
+    expect(hub.frames).toEqual([]);
+    expect([...hub.rooms.keys()]).toEqual([words[0], link.rendezvous]);
   });
 
   it('a newcomer by the WORD: CPace over the four words — the link secret never enters the attempt', async () => {
