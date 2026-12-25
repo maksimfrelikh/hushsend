@@ -140,9 +140,9 @@ printed ✗ for every file).
 
 **The live site is built from `main` and attested again since 2026-12-10.** From 2026-11-30 it
 served branch `home-v2`, which carried no signature and was checked with `--manifest` instead
-([the deploy](docs/test-runs/2026-11-30.md)). After the merge, on 2026-12-10, `--attest` read every
-file `index.html` names as signed, from commit `52f0a32`, exit status 0
-([2026-12-10](docs/test-runs/2026-12-10.md)).
+([the deploy](docs/test-runs/2026-11-30.md)). On 2026-12-25 `--attest` read every file `index.html`
+names as signed, from commit `fb6d52c`, exit status 0, and `--manifest` matched the whole tree
+([2026-12-25](docs/test-runs/2026-12-25.md)).
 
 **Only `main` is attested.** CI runs on a push to `main` and on pull requests, and signs the
 provenance only for a push to `main` (`ci.yml`, *Attest build provenance*). A build deployed from
@@ -182,10 +182,12 @@ the designed screen set (English only for now; the RU table is kept, the switch 
 from it by the owner's word: the frontend from `14c532c`, the signaling server from
 hush-signaling-server `50e4085` ([the deploy](docs/test-runs/2026-11-30.md)). On **2026-12-10** the
 owner had `home-v2` merged into `main` in both repositories (a fast-forward; `main` was `3896e68`
-here and `09f4efa` in the server, the home with a screen per method), and the host's checkouts now
-follow `main` — the client at `52f0a32`, the server at `948767a`, the same code as on 2026-11-30, the
-served bytes unchanged ([2026-12-10](docs/test-runs/2026-12-10.md)); going back is § Deploy notes.
-The served bytes carry the signed provenance of CI's build of `52f0a32` (§ Verifying what you were
+here and `09f4efa` in the server, the home with a screen per method), and the host's checkouts
+follow `main` since ([2026-12-10](docs/test-runs/2026-12-10.md)); going back is § Deploy notes. The
+frontend was deployed again on **2026-12-25**, from `fb6d52c` — the network check's turns and newer
+build tools ([2026-12-25](docs/test-runs/2026-12-25.md)); what the server runs is in its repository,
+section 0 of its `deploy/DEPLOY.md`.
+The served bytes carry the signed provenance of CI's build of `fb6d52c` (§ Verifying what you were
 served). NOT checked on the live new home: any real device (§ Phase G). **588 vitest tests**
 (2026-12-25; the client; the signaling server's own run in its repository) and a
 Playwright e2e suite — **123 cases per engine: 121 run on chromium, 117 on firefox, 117 on webkit**
