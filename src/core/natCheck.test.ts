@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { checkNat, judgeNat, parseCandidate, type Candidate } from './natCheck';
+import { probeStunViews } from './stunCheck';
 
 /**
  * The decision policy. The part that talks to WebRTC was measured in three engines against two STUN
@@ -135,6 +136,8 @@ describe('judgeNat', () => {
 });
 
 describe('checkNat', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it('is `unknown` without contacting anything when there are not two destinations', async () => {
     expect(await checkNat([])).toEqual({ verdict: 'unknown', ipv6: false });
     expect(await checkNat(['stun:a.example:3479'])).toEqual({ verdict: 'unknown', ipv6: false });
@@ -143,5 +146,47 @@ describe('checkNat', () => {
 
   it('is `unknown` where there is no WebRTC (this test runs under Node)', async () => {
     expect(await checkNat(['stun:a.example:3479', 'stun:b.example:3478'])).toEqual({ verdict: 'unknown', ipv6: false });
+  });
+
+  it('takes turns with the STUN cross-check: no other connection is open beside the joint one', async () => {
+    const open = new Set<string>();
+    const pairs: string[] = [];
+    class FakePeerConnection {
+      iceGatheringState = 'new';
+      onicecandidate: ((e: { candidate: { candidate: string } }) => void) | null = null;
+      onicegatheringstatechange: (() => void) | null = null;
+      private readonly name: string;
+      constructor(config: { iceServers: { urls: string[] }[] }) {
+        this.name = config.iceServers[0].urls.join('+');
+        for (const other of open) pairs.push(`${other} ${this.name}`);
+        open.add(this.name);
+      }
+      createDataChannel(): void {}
+      async createOffer(): Promise<object> {
+        return {};
+      }
+      async setLocalDescription(): Promise<void> {
+        setTimeout(() => {
+          for (const candidate of [HOST, SRFLX_A]) this.onicecandidate?.({ candidate: { candidate } });
+          this.iceGatheringState = 'complete';
+          this.onicegatheringstatechange?.();
+        });
+      }
+      async getStats(): Promise<Map<string, object>> {
+        return new Map([['1', { type: 'local-candidate', candidateType: 'srflx', address: '203.0.113.7' }]]);
+      }
+      close(): void {
+        open.delete(this.name);
+      }
+    }
+    vi.stubGlobal('RTCPeerConnection', FakePeerConnection);
+    const [before, nat, after] = await Promise.all([
+      probeStunViews(['stun:c', 'stun:d']),
+      checkNat(['stun:a', 'stun:b']),
+      probeStunViews(['stun:e', 'stun:f']),
+    ]);
+    expect([before.verdict, nat.verdict, after.verdict]).toEqual(['agree', 'direct', 'agree']);
+    expect(pairs).toContain('stun:c stun:d');
+    expect(pairs.filter((p) => p.includes('stun:a+stun:b'))).toEqual([]);
   });
 });

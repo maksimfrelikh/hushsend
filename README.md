@@ -186,9 +186,8 @@ here and `09f4efa` in the server, the home with a screen per method), and the ho
 follow `main` — the client at `52f0a32`, the server at `948767a`, the same code as on 2026-11-30, the
 served bytes unchanged ([2026-12-10](docs/test-runs/2026-12-10.md)); going back is § Deploy notes.
 The served bytes carry the signed provenance of CI's build of `52f0a32` (§ Verifying what you were
-served). NOT checked on the live new home: any real device (§ Phase G). **587 vitest tests** (2026-11-30, re-run on `home-v2` with the desktop home and its review
-fixes — § Invite — one link and one set of words for one receiver; the client; the signaling
-server's own run in its repository) and a
+served). NOT checked on the live new home: any real device (§ Phase G). **588 vitest tests**
+(2026-12-25; the client; the signaling server's own run in its repository) and a
 Playwright e2e suite — **123 cases per engine: 121 run on chromium, 117 on firefox, 117 on webkit**
 (2026-11-30; the silent-peer case needs CDP and the two straight-into-Downloads cases apply only where
 the stream path does — desktop Chromium; the two site-storage cases skip on Playwright's WebKit, whose
@@ -2307,6 +2306,11 @@ attestation: it refuses nothing and never changes the mode.
   answering a connection of their own (`stunCheck.probeOne`, asked only then) ⇒ **`direct`**.
   Everything else — a silent server, re-gathered sockets, no host candidate to count against, no
   WebRTC — is **`unknown`**, which is benign and shown nowhere.
+- **One at a time.** The check and the STUN cross-check take turns (`inTurn` in `core/stunCheck.ts`).
+  With two servers in `VITE_STUN_URLS` both start when the desktop home opens, and beside the
+  cross-check's connections WebKit gathered the check's one again: an honest pair of servers read
+  `unknown` in 21 of 107 page loads, and in none of 126 once they took turns (2026-12-25, Playwright's
+  WebKit on macOS and Linux). The live build names one server, so its cross-check opens no connection.
 - **When.** `SessionController.startNatCheck`, called from `openSignaling`: once per session, on the
   start of a pairing (an invite, a code, Reconnect, a link opened), in Max privacy only, in parallel
   with the rendezvous. On a phone or a tablet that start is always the user's action, so nothing is
@@ -2348,8 +2352,9 @@ attestation: it refuses nothing and never changes the mode.
   The decision itself is unit-tested on the candidate lines the engines produced, and the e2e runs the
   whole check in each engine against the two-port servers.
 - **Tests**: `natCheck.test.ts` (the parser and the verdict, including WebKit's re-gathered sockets in
-  both directions); `tests/e2e/nat-check.spec.ts` (two STUN servers run by the spec, pointed at with
-  the DEV-only `?natCheck=<url>,<url>`: a phone asks nothing on page load; a symmetric answer warns
+  both directions; the turns with the STUN cross-check); `tests/e2e/nat-check.spec.ts` (two STUN
+  servers run by the spec, pointed at with the DEV-only `?natCheck=<url>,<url>`: a phone asks nothing
+  on page load; a symmetric answer warns
   with the codes the desktop home made on load and is named on the failure screen of both sides;
   equal answers read `direct` and show nothing; a silent server reads `unknown`; Reliable asks
   nothing, and a switch to Max with the codes up asks and remakes no code); the fifth case of

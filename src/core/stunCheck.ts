@@ -82,9 +82,10 @@ export function compareStunViews(views: readonly StunView[]): StunCheckResult {
 /**
  * How long one server gets to answer before we record it as silent. Was 4 s: on a FRESH Firefox
  * profile the first srflx from the live STUN took 9.8 s (README § B7, 2026-09-27; warm probes take
- * 0.26 s), so a cold Firefox read `unknown`. The probe is fire-and-forget and gates nothing, so
- * waiting longer costs only a throwaway PeerConnection that lives a few seconds more. (With the one
- * STUN operator deployed today the probe does not run at all — `probeStunViews` needs two.)
+ * 0.26 s), so a cold Firefox read `unknown`. The probe is fire-and-forget and gates nothing but the
+ * network check's turn, so waiting longer costs little: a throwaway PeerConnection that lives a few
+ * seconds more. (With the one STUN operator deployed today the probe does not run at all —
+ * `probeStunViews` needs two.)
  */
 const PROBE_TIMEOUT_MS = 12_000;
 
@@ -136,6 +137,14 @@ export async function probeOne(url: string): Promise<StunView> {
   }
 }
 
+let lastTurn: Promise<unknown> = Promise.resolve();
+
+export function inTurn<T>(probe: () => Promise<T>): Promise<T> {
+  const run = lastTurn.then(probe);
+  lastTurn = run.catch(() => undefined);
+  return run;
+}
+
 /**
  * Ask every configured STUN server in parallel and compare. Returns `unknown` immediately when fewer
  * than two are configured — there is nothing to cross-check against a single operator, which is the
@@ -143,6 +152,6 @@ export async function probeOne(url: string): Promise<StunView> {
  */
 export async function probeStunViews(urls: readonly string[]): Promise<StunCheckResult> {
   if (urls.length < 2) return { verdict: 'unknown', addresses: [], answered: [] };
-  const views = await Promise.all(urls.map((u) => probeOne(u)));
+  const views = await inTurn(() => Promise.all(urls.map((u) => probeOne(u))));
   return compareStunViews(views);
 }

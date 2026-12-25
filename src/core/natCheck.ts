@@ -46,7 +46,7 @@
  *  - **IPv6 is noted, not judged.** A global IPv6 address has no mapping to compare. It is reported
  *    because a pair with IPv6 on both sides can connect directly whatever the IPv4 NAT does.
  */
-import { probeOne } from './stunCheck';
+import { inTurn, probeOne } from './stunCheck';
 
 export type NatVerdict =
   /** One mapping for both destinations, and both servers answered: this side is reachable. */
@@ -207,11 +207,13 @@ async function gather(urls: readonly string[]): Promise<Candidate[]> {
 export async function checkNat(urls: readonly string[]): Promise<NatCheckResult> {
   if (urls.length < 2 || urls.some((u) => !u)) return { verdict: 'unknown', ipv6: false };
   const pair = urls.slice(0, 2);
-  const candidates = await gather(pair);
-  if (judgeNat(candidates, [true, true]).verdict !== 'direct') return judgeNat(candidates, []);
-  const views = await Promise.all(pair.map((u) => probeOne(u)));
-  return judgeNat(
-    candidates,
-    views.map((v) => v.address !== null),
-  );
+  return inTurn(async () => {
+    const candidates = await gather(pair);
+    if (judgeNat(candidates, [true, true]).verdict !== 'direct') return judgeNat(candidates, []);
+    const views = await Promise.all(pair.map((u) => probeOne(u)));
+    return judgeNat(
+      candidates,
+      views.map((v) => v.address !== null),
+    );
+  });
 }
